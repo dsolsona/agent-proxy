@@ -49,8 +49,6 @@ func TestProvider(t *testing.T) {
 			payload, _ = json.Marshal(string(data))
 		} else if tc.name == "gcloud" {
 			payload = []byte(base64.URLEncoding.EncodeToString(data))
-		} else {
-			payload = append(bytes.Clone(data), 10)
 		}
 		if err := os.WriteFile(d+"/pem", payload, 0600); err != nil {
 			t.Fatal(err)
@@ -131,5 +129,51 @@ func TestGCPBytes(t *testing.T) {
 		if len(value) <= 65536 && (err != nil || string(data) != value) || len(value) > 65536 && (err == nil || data != nil) {
 			t.Fatal("GCP byte framing", len(value), err)
 		}
+	}
+}
+
+func TestKeyringPipe(t *testing.T) {
+	var s config.SecretSource
+	if err := yaml.Unmarshal([]byte("keyring: {service: test, account: db}"), &s); err != nil {
+		t.Fatal(err)
+	}
+	d := t.TempDir()
+	if err := os.WriteFile(d+"/secret-tool", []byte("#!/bin/sh\ntest ! -t 1 || exit 1\ncat \"${0%/*}/secret\""), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"\n", " password \n", strings.Repeat("a", 65535) + "\n", strings.Repeat("a", 65536) + "\n"} {
+		if err := os.WriteFile(d+"/secret", []byte(v), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := provider(t.Context(), s, d)
+		if len(v) > 65536 {
+			if err == nil || got != nil {
+				t.Error("oversize keyring result accepted")
+			}
+		} else if err != nil || string(got) != v {
+			t.Errorf("changed %d-byte keyring result (got %d bytes)", len(v), len(got))
+		}
+	}
+}
+
+func TestHelperEnvironment(t *testing.T) {
+	var s config.SecretSource
+	if err := yaml.Unmarshal([]byte("keyring: {service: test, account: test}"), &s); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "synthetic")
+	t.Setenv("UNRELATED_DAEMON_SECRET", "sentinel")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "synthetic")
+	t.Setenv("HTTPS_PROXY", "invalid")
+	dir := t.TempDir()
+	script := `#!/bin/sh
+test "$DBUS_SESSION_BUS_ADDRESS" = synthetic || exit 1
+test -z "$UNRELATED_DAEMON_SECRET$AWS_SECRET_ACCESS_KEY$HTTPS_PROXY" || exit 1
+printf ok`
+	if err := os.WriteFile(dir+"/secret-tool", []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := provider(t.Context(), s, dir); err != nil || string(data) != "ok" {
+		t.Fatal("unexpected helper environment", err)
 	}
 }

@@ -70,7 +70,7 @@ func password(ctx context.Context, r config.Resource) string {
 }
 func upstream(ctx context.Context, r config.Resource, params map[string]string) *pgconn.HijackedConn {
 	secret := password(ctx, r)
-	pem, err := os.ReadFile(r.CA)
+	pem, err := secrets.ReadPEM(r.CA)
 	pool := x509.NewCertPool()
 	if secret == "" || err != nil || !pool.AppendCertsFromPEM(pem) {
 		return nil

@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
+
 	"strings"
 	"time"
 
@@ -55,7 +55,7 @@ func (g gateway) Close() { g.transport.CloseIdleConnections() }
 
 func New(c config.Config, l *slog.Logger) (http.Handler, error) {
 	k := c.Kube
-	pem, err := os.ReadFile(k.CA)
+	pem, err := secrets.ReadPEM(k.CA)
 	pool := x509.NewCertPool()
 	if err != nil || !pool.AppendCertsFromPEM(pem) {
 		return nil, errors.New("invalid cluster CA")

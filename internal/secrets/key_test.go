@@ -8,7 +8,9 @@ import (
 	"encoding/pem"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"agent-proxy/internal/config"
 )
@@ -61,5 +63,31 @@ func TestResolve(t *testing.T) {
 	cancel()
 	if _, err := Resolve(ctx, config.SecretSource{Env: "CANCELED_SECRET"}); err == nil {
 		t.Fatal("canceled")
+	}
+}
+
+func TestNonRegularFile(t *testing.T) {
+	path := t.TempDir() + "/fifo"
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := Resolve(ctx, config.SecretSource{File: path}); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || strings.Contains(err.Error(), path) {
+			t.Fatal("unsafe FIFO result")
+		}
+	case <-time.After(time.Second):
+		writer.Close()
+		<-done
+		t.Fatal("FIFO outlived context deadline")
 	}
 }

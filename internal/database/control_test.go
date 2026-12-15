@@ -104,3 +104,18 @@ func TestSecretRotation(t *testing.T) {
 		}
 	}
 }
+
+func TestPasswordBytes(t *testing.T) {
+	path := t.TempDir() + "/secret"
+	if err := os.WriteFile(path, []byte(" password \n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := config.Resource{Secret: config.SecretSource{File: path}}
+	if password(t.Context(), r) != " password \n" {
+		t.Fatal("changed v2 password")
+	}
+	r.LegacyFile = true
+	if password(t.Context(), r) != "password" {
+		t.Fatal("lost legacy trimming")
+	}
+}

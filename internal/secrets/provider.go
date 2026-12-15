@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"agent-proxy/internal/config"
@@ -27,7 +28,7 @@ func Resolve(ctx context.Context, s config.SecretSource) ([]byte, error) {
 	var data []byte
 	switch {
 	case s.File != "":
-		f, err := os.Open(s.File)
+		f, err := openRegular(s.File)
 		if err != nil {
 			return nil, unavailable
 		}
@@ -96,24 +97,14 @@ func provider(ctx context.Context, s config.SecretSource, dirs ...string) ([]byt
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.WaitDelay = time.Second
-	// Retain host identity settings, with a fixed executable search path.
-	for _, e := range os.Environ() {
-		key, _, _ := strings.Cut(e, "=")
-		switch strings.ToUpper(key) {
-		case "PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME":
-			continue
-		}
-		cmd.Env = append(cmd.Env, e)
-	}
-	cmd.Env = append(cmd.Env, "PATH=/usr/local/bin:/usr/bin:/bin")
+	cmd.Env = helperEnv(name)
 	var out boundedOutput
-	// Allow JSON escaping and the helper's trailing newline outside the secret limit.
+	// Budget for JSON or base64 framing. Piped secret-tool output has no
+	// terminator, so every byte, including a final LF, belongs to the secret.
 	if s.AWS != nil {
 		out.extra = 5*maxSecret + 4
 	} else if s.GCP != nil {
 		out.extra = base64.URLEncoding.EncodedLen(maxSecret) + 2 - maxSecret
-	} else if s.Keyring != nil {
-		out.extra = 1
 	}
 	cmd.Stdout = &out
 	if cmd.Run() != nil {
@@ -135,8 +126,6 @@ func provider(ctx context.Context, s config.SecretSource, dirs ...string) ([]byt
 		if err != nil {
 			return nil, unavailable
 		}
-	} else if s.Keyring != nil {
-		data = bytes.TrimSuffix(data, []byte("\n"))
 	}
 	return checked(ctx, data)
 }
@@ -154,4 +143,48 @@ func Refresh(ctx context.Context, path string) ([]byte, error) {
 		return nil, unavailable
 	}
 	return checked(ctx, out.buf.Bytes())
+}
+
+// Open nonblocking before inspecting the descriptor. A path can be swapped
+// for a FIFO between a pathname check and open, including during rotation.
+func openRegular(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, unavailable
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		return nil, unavailable
+	}
+	return f, nil
+}
+
+// Pass only the selected helper's host identity settings. The daemon may
+// hold other listeners' private keys and passwords in its environment.
+func helperEnv(name string) []string {
+	keys := []string{"HOME", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"}
+	switch name {
+	case "secret-tool":
+		keys = append(keys, "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
+	case "aws":
+		keys = append(keys, "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+			"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+			"AWS_ROLE_ARN", "AWS_ROLE_SESSION_NAME", "AWS_WEB_IDENTITY_TOKEN_FILE",
+			"AWS_EC2_METADATA_DISABLED", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+			"AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+			"AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "AWS_CA_BUNDLE")
+	case "gcloud":
+		keys = append(keys, "CLOUDSDK_CONFIG", "CLOUDSDK_ACTIVE_CONFIG_NAME", "CLOUDSDK_CORE_ACCOUNT",
+			"CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", "CLOUDSDK_AUTH_ACCESS_TOKEN",
+			"CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT",
+			"GOOGLE_APPLICATION_CREDENTIALS")
+	}
+	env := []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
+	for _, key := range keys {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
 }

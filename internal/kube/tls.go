@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
-	"os"
 
 	"agent-proxy/internal/config"
 	"agent-proxy/internal/secrets"
@@ -20,7 +19,7 @@ func ListenerTLS(ctx context.Context, k config.Kube) (*tls.Config, error) {
 	if err != nil || server.Leaf.VerifyHostname("127.0.0.1") != nil {
 		return nil, errors.New("invalid local kube gateway certificate or key")
 	}
-	data, err := os.ReadFile(k.Client)
+	data, err := secrets.ReadPEM(k.Client)
 	if err != nil {
 		return nil, errors.New("cannot read local kube client certificate")
 	}

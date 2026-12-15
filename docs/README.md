@@ -99,12 +99,21 @@ token: {file: .local/token}
 | `postgres.resources.*.secret` | After local authentication on each new session |
 | `github.private_key` | During startup grant verification and each installation refresh |
 
-Use a protected file and atomic replacement for frequently read tokens.
+Use regular files for secrets, certificates and CA bundles. Pipes and devices
+are rejected so an absent writer cannot stall startup or shutdown. Replace
+frequently read token files atomically. The daemon reads piped `secret-tool`
+output verbatim. A final newline counts toward the 65,536-byte limit and
+is part of a v2 upstream PostgreSQL password.
 Environment sources hold the value itself. Restart to change the process
 environment. The other providers run a new `secret-tool`, AWS CLI v2
 (SecretString) or `gcloud` process per lookup, which can add latency and
 provider calls. Install the helper in `/usr/local/bin`, `/usr/bin` or `/bin`
-and provision only the required noninteractive access. Helpers have ten
+and provision only the required noninteractive access. Helpers get a fixed
+PATH, home, locale and XDG settings plus selected provider settings such
+as the D-Bus session address, AWS profile or Cloud SDK configuration.
+Check [the environment list](../internal/secrets/provider.go) when migrating.
+Keep daemon secret variables separate from those settings. This filtering
+does not sandbox helpers running under the daemon account. Helpers have ten
 seconds. Secrets must be nonempty and at most 65,536 bytes. The daemon
 caches GitHub installation tokens only. No inline values, interpolation or
 fallback source is supported. Cloud alone can replace `token` with an

@@ -445,3 +445,24 @@ store was exercised. Synthetic grants and executables cannot establish
 live compatibility. No external blockers remain for local acceptance.
 Next run `make check` after integration, then the sequence above before
 release. Live provider trials need separate authorization.
+
+## PR 3 self-review — resolver and file lifetime
+
+Rechecked 4e3c362..865103a on codex/ap-unified. Baseline make check passed.
+GOPROXY=off could not load deprecation metadata, so the pinned guidelines
+CLI ran from the local module download cache via a file proxy.
+
+A piped secret-tool fake originally added a newline. With the host-supplied
+pipe semantics, the resolver dropped a real LF and accepted 65,537 bytes
+ending in LF. The fake and resolver now preserve every byte. A FIFO
+outlived a canceled lookup. Secrets and PEM inputs now open nonblocking
+and require regular descriptors. A fake keyring helper also received
+unrelated daemon secrets. Helpers now inherit selected identity settings.
+Review the documented environment list when migrating provider setups.
+Regular files on a stalled filesystem still depend on OS I/O completion.
+
+The failing pipe, size, FIFO and environment tests now pass. V1 trimmed
+and v2 exact PostgreSQL file passwords have separate coverage. Uncached
+race tests for secrets, kube, database, githubapp and cloud, make check
+and git diff --check passed. No real keyring or provider was used.
+Next run strict schema and v1 compatibility regressions.

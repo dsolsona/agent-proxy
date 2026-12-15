@@ -3,14 +3,14 @@ package secrets
 import (
 	"context"
 	"crypto/tls"
-	"os"
+	"io"
 	"strings"
 
 	"agent-proxy/internal/config"
 )
 
 func Certificate(ctx context.Context, path string, key config.SecretSource) (tls.Certificate, error) {
-	cert, err := os.ReadFile(path)
+	cert, err := ReadPEM(path)
 	if err != nil {
 		return tls.Certificate{}, unavailable
 	}
@@ -27,4 +27,18 @@ func Certificate(ctx context.Context, path string, key config.SecretSource) (tls
 
 func ValidBearer(token string) bool {
 	return token != "" && strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) < 0
+}
+
+// ReadPEM applies the same regular-file requirement to public certificates and CA bundles.
+func ReadPEM(path string) ([]byte, error) {
+	f, err := openRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, unavailable
+	}
+	return data, nil
 }
