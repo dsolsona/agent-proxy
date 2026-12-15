@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -18,7 +19,10 @@ type Config struct {
 	Listen  netip.AddrPort
 	Peer    netip.Addr
 	HTTP    Policy
+	Cloud   *Cloud
 }
+
+type Cloud struct{ Cert, Key, Token, Refresh string }
 
 type Policy struct {
 	Mode        string
@@ -50,6 +54,15 @@ func Read(r io.Reader) (Config, error) {
 		return Config{}, errors.New("invalid listener port or incompatible peer")
 	}
 	p := c.HTTP
+	if c.Cloud != nil {
+		if c.Listen.Addr().String() != "127.0.0.1" || c.Peer != local || p.Mode != "" || p.Ports != nil || p.Allow != nil || p.Deny != nil || p.Block != nil {
+			return Config{}, errors.New("dedicated loopback listener required")
+		}
+		if c.Cloud.Cert == "" || c.Cloud.Key == "" || (c.Cloud.Token == "") == (c.Cloud.Refresh == "") || c.Cloud.Refresh != "" && !filepath.IsAbs(c.Cloud.Refresh) {
+			return Config{}, errors.New("cloud requires cert, key and exactly one token file or absolute refresh program")
+		}
+		return c, nil
+	}
 	if len(p.Ports) == 0 || slices.Contains(p.Ports, 0) {
 		return Config{}, errors.New("http.ports requires nonzero ports")
 	}

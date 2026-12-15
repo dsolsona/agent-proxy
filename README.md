@@ -6,8 +6,8 @@ with one YAML policy and an exact IPv4 peer check. It runs in the foreground
 and writes JSON decision logs to stderr.
 
 **Status** — Development preview. Use the loopback example for evaluation.
-The loopback example passed live HTTP and HTTPS checks. Cloud
-authentication, kubectl, databases and MCP are planned in [the roadmap](docs/roadmap.md).
+The loopback example passed live HTTP and HTTPS checks. Scoped cloud
+experiments are available. See [the roadmap](docs/roadmap.md).
 
 ## Try it
 
@@ -108,3 +108,27 @@ To prepare a fresh base, run `microvm config` and `microvm base --rebuild`.
 Use `microvm base info` to inspect the selected image. The helper shares bases
 by environment settings. Changes to base.sh alone do not invalidate the cache.
 Worker setup runs on the current checkout and needs network access for Go modules.
+
+### Scoped gcloud preview
+
+Run `make test-cloud` with OpenSSL and gcloud installed for a self-contained
+loopback experiment. Tests create temporary trust material. The separate
+`examples/cloud.yaml` listener requires a host-only TLS key and certificate
+covering compute, storage, cloudresourcemanager and servicenetworking under
+googleapis.com. Trust only its public CA in the client. Use a private host
+token file replaced atomically or replace `token` with `refresh: /absolute/helper`.
+This trusted executable must select a dedicated least-privilege identity itself
+and emit a current access token on stdout per request. It receives only PATH.
+Never share the host filesystem with an untrusted client.
+
+```sh
+bin/agent-proxy serve -config examples/cloud.yaml
+# In a separate client shell with a fresh SDK directory
+AP_CA=/path/to/ca.pem AP_CONFIG="$(mktemp -d)" AP_PROXY=http://127.0.0.1:3130 \
+  bin/ap gcloud compute instances list --project=agent-proxy-test --format=json
+```
+
+Anyone with listener access can exercise the identity's GET and HEAD permissions
+across these four services. Isolate the listener. This is HTTP/1.1 with one
+request per tunnel. No uploads, redirects, gRPC, gsutil or general SDK support.
+The wrapper sets defaults and execs the CLI. Client flags can bypass defaults.

@@ -8,9 +8,11 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"time"
 
+	"agent-proxy/internal/cloud"
 	"agent-proxy/internal/config"
 	"agent-proxy/internal/proxy"
 )
@@ -53,6 +55,22 @@ func run(args []string, logger *slog.Logger) error {
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 60 * time.Second,
 		MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
 	}
+	if cfg.Cloud != nil {
+		server.Handler, err = cloud.New(*cfg.Cloud, logger)
+		if err != nil {
+			return err
+		}
+	}
+	handler := server.Handler
+	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, e := netip.ParseAddrPort(r.RemoteAddr)
+		if e != nil || peer.Addr() != cfg.Peer {
+			logger.Warn("deny", "reason", "peer")
+			w.WriteHeader(403)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
 	logger.Info("starting", "worker", cfg.Worker, "listen", server.Addr)
 	return server.ListenAndServe()
 }

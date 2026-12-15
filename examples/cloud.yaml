@@ -1,0 +1,8 @@
+version: 1
+worker: local
+listen: 127.0.0.1:3130
+peer: 127.0.0.1
+cloud:
+  cert: .local/cloud.pem
+  key: .local/cloud.key
+  token: .local/token
