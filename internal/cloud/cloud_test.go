@@ -206,3 +206,48 @@ func TestRefreshFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestSecretRotation(t *testing.T) {
+	d := t.TempDir()
+	helper := d + "/helper"
+	marker := d + "/called"
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\ntouch '"+marker+"'\necho token"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(chan string, 4)
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Get("Authorization")
+		w.WriteHeader(204)
+	}))
+	defer s.Close()
+	tr := s.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "tcp", s.Listener.Addr().String())
+	}
+	tr.TLSClientConfig.ServerName = "127.0.0.1"
+	defer tr.CloseIdleConnections()
+	g := gateway{credentials: config.Cloud{Refresh: helper}, transport: tr, log: slog.Default()}
+	req := httptest.NewRequest("POST", "/", nil)
+	req.Host = services[0]
+	if status := g.forward(t.Context(), io.Discard, req, req.Host); status != 403 {
+		t.Fatal(status)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("denied request ran helper")
+	}
+	req.Method = "GET"
+	g.credentials = config.Cloud{Token: config.SecretSource{File: d + "/token"}}
+	for _, v := range []string{"one", "", "bad\nvalue", "two"} {
+		if err := os.WriteFile(g.credentials.Token.File, []byte(v), 0600); err != nil {
+			t.Fatal(err)
+		}
+		status := g.forward(t.Context(), io.Discard, req, req.Host)
+		if v == "one" || v == "two" {
+			if status != 0 || <-seen != "Bearer "+v {
+				t.Fatal("stale token", status)
+			}
+		} else if status != 502 || len(seen) > 0 {
+			t.Fatal("invalid token reached upstream")
+		}
+	}
+}

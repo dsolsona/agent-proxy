@@ -74,8 +74,52 @@ Omit unused sections entirely. Null values, aliases, merge keys, mixed schemas
 and duplicate fields fail validation. Reserve all assigned PostgreSQL ports,
 including idle ones. No configured backend may point to a daemon endpoint.
 Client secrets must use distinct sources from each other and from host keys
-and credentials. The checker compares references, including cleaned absolute
+and credentials. Keep public listener certificates and client pins separate
+from all secret files. The checker compares references, including cleaned absolute
 file paths. It cannot detect symlinks or equal values behind different sources.
+
+## Resolve host secrets
+
+In v2 use one source per secret. These are alternatives for a token field.
+Use the same mappings for other secret fields in the table below.
+
+```yaml
+token: {file: .local/token}
+# token: {env: SERVICE_TOKEN}
+# token: {keyring: {service: agent-proxy, account: staging}}
+# token: {aws_secrets_manager: {secret_id: staging/token, region: eu-west-1}}
+# token: {gcp_secret_manager: {project: example-dev, secret: staging-token, version: latest}}
+```
+
+| Fields | When the daemon resolves them |
+| --- | --- |
+| `cloud.key`, `github.key`, `kube.key` | At startup, paired with the public server certificate |
+| `cloud.password`, `github.client_token`, `mcp.token`, `postgres.control`, `postgres.password` | At startup. Rotate client copies and restart together. |
+| `cloud.token`, `kube.token` | On each authorized request |
+| `postgres.resources.*.secret` | After local authentication on each new session |
+| `github.private_key` | During startup grant verification and each installation refresh |
+
+Use a protected file and atomic replacement for frequently read tokens.
+Environment sources hold the value itself. Restart to change the process
+environment. The other providers run a new `secret-tool`, AWS CLI v2
+(SecretString) or `gcloud` process per lookup, which can add latency and
+provider calls. Install the helper in `/usr/local/bin`, `/usr/bin` or `/bin`
+and provision only the required noninteractive access. Helpers have ten
+seconds. Secrets must be nonempty and at most 65,536 bytes. The daemon
+caches GitHub installation tokens only. No inline values, interpolation or
+fallback source is supported. Cloud alone can replace `token` with an
+absolute `refresh` executable as described in the [gcloud guide](gcloud.md).
+
+## Startup and shutdown
+
+Wait for one JSON `ready` event on stderr. A required credential, certificate,
+grant or bind failure prevents every listener from serving. A later lookup
+failure rejects the affected request or session. A listener failure stops the
+group with a nonzero exit. SIGINT and SIGTERM stop new work, cancel lookups,
+close tunnels, upgrades and database sessions, and allow up to five seconds
+for HTTP shutdown before forcing remaining connections closed. Restart
+the foreground process to apply edits. Use separate daemons for unrelated
+clients or policies.
 
 ## Decide where to run it
 

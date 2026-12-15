@@ -1,11 +1,12 @@
 package secrets
 
 import (
-	"agent-proxy/internal/config"
 	"context"
 	"crypto/tls"
 	"os"
 	"strings"
+
+	"agent-proxy/internal/config"
 )
 
 func Certificate(ctx context.Context, path string, key config.SecretSource) (tls.Certificate, error) {

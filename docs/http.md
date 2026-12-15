@@ -5,6 +5,10 @@
 Use this mode for clients that support explicit HTTP proxies. The gateway
 forwards plain HTTP requests and tunnels HTTPS without installing a CA.
 
+In [version 2](README.md#migrate-two-v1-files), put `listen` and `peer` inside
+`http` alongside the policy. Point ordinary proxy clients at this port.
+Authenticated CONNECT clients use their own dedicated ports.
+
 ## Choose a policy
 
 Keep the [common fields](README.md#configure-the-listener) from the example.

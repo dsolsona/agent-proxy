@@ -47,10 +47,14 @@ experience and keep upstream credentials on the host.
 
 ## Local acceptance
 
-- Run `make test-cloud`, `make test-kube`, `make test-postgres` and
+- Verify the v1 examples and combined v2 document offline. Keep credentials
+  on the trusted side. Preserve independent listener policies, atomic startup,
+  shared shutdown and per-consumer secret rotation. Test the real subprocess
+  and all six handlers without live accounts. See docs/development.md.
+- Run `make test-github`, `make test-cloud`, `make test-kube`, `make test-postgres` and
   `make test-mcp` sequentially for the opt-in local suite. Use guest Docker
-  for the latter three. Keep SDK state, tokens and CAs disposable. The
-  separate `make smoke` target uses public example.com.
+  for GitHub and the latter three. Run PostgreSQL under umask 022.
+  Keep SDK state, tokens and CAs disposable. The separate `make smoke` target uses public example.com.
 - Keep each authenticated mode on a dedicated loopback listener. Maintain
   one policy per client trust boundary. Validate every examples/*.yaml via
   make check. Document supported transports and secret ownership in README.md.

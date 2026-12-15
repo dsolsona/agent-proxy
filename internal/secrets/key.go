@@ -12,8 +12,6 @@ import (
 	"agent-proxy/internal/config"
 )
 
-const maxKey = 64 << 10
-
 var invalid = errors.New("invalid github.private_key RSA PEM")
 
 func Key(ctx context.Context, s config.SecretSource) (*rsa.PrivateKey, error) {
@@ -25,7 +23,7 @@ func Key(ctx context.Context, s config.SecretSource) (*rsa.PrivateKey, error) {
 }
 
 func parse(data []byte) (*rsa.PrivateKey, error) {
-	if len(data) > maxKey || !bytes.HasPrefix(data, []byte("-----BEGIN ")) {
+	if len(data) > maxSecret || !bytes.HasPrefix(data, []byte("-----BEGIN ")) {
 		return nil, invalid
 	}
 	block, rest := pem.Decode(data)

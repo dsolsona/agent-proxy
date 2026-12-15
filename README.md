@@ -32,11 +32,25 @@ Expect `403 Forbidden` for the first request. The second opens a CONNECT
 tunnel and contacts example.com. Watch the JSON decisions in the first
 terminal. Press Ctrl-C there to stop the gateway.
 
-## Choose a mode
+## Run several listeners together
 
-Each process serves one mode. Run separate processes on distinct ports to
-combine them. Start with the [operator guide](docs/README.md) for configuration,
-client setup and troubleshooting.
+One foreground process serves one trust boundary. Enable any combination of
+the six modes in a private version 2 file. Each has its own port, peer check
+and policy. The [combined example](examples/combined.yaml) includes HTTP,
+PostgreSQL and GitHub. Check it offline, then provision only the modes you
+need using the [operator guide](docs/README.md).
+
+```sh
+bin/agent-proxy check -config examples/combined.yaml
+# After preparing a private config.yaml and the required host credentials
+bin/agent-proxy serve -config config.yaml
+```
+
+Wait for the JSON `ready` event. A failed startup releases every port.
+Restart after policy changes. Existing single-mode version 1 files still work.
+Keep the YAML, private server keys and provider credentials on the trusted
+side. Give each client only its endpoints, public trust material and assigned
+local authentication. Ordinary HTTP CONNECT tunnels carry no injected identity.
 
 | Task | Guide | Example |
 | --- | --- | --- |

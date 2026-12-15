@@ -7,6 +7,11 @@ Run `make test-mcp` with Docker to exercise a Python SDK client and two
 disposable servers. For your own services, first confirm that each backend
 serves stateless MCP at `/mcp` on its configured loopback port.
 
+For a [combined gateway](README.md#resolve-host-secrets), put `listen` and
+`peer` under `mcp` and use `token: {file: .local/mcp-client}` or another
+supported source. The daemon reads this local bearer token at startup.
+Keep backend addresses distinct from every gateway port on loopback.
+
 ## Configure and run
 
 The example allows `lookup` on `docs` and `notes`, listening on ports 8101

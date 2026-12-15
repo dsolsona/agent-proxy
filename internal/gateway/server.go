@@ -64,7 +64,12 @@ func (c *connections) guard(h http.Handler, peer netip.Addr, l *slog.Logger) htt
 		c.handlers.Add(1)
 		c.mu.Unlock()
 		defer c.handlers.Done()
-		defer func() { c.mu.Lock(); delete(c.hijacked, r.Context().Value(connKey{}).(net.Conn)); c.mu.Unlock() }()
+		defer func() {
+			conn := r.Context().Value(connKey{}).(net.Conn)
+			c.mu.Lock()
+			delete(c.hijacked, conn)
+			c.mu.Unlock()
+		}()
 		addr, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil || addr.Addr() != peer {
 			l.Warn("deny", "reason", "peer")
@@ -88,8 +93,11 @@ func prepare(ctx context.Context, c config.Config, l *slog.Logger, failed func()
 	s := &http.Server{
 		Addr:              c.Listen.String(),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
-		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: time.Minute,
-		MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       2 * time.Minute,
+		IdleTimeout:       time.Minute,
+		MaxHeaderBytes:    64 << 10,
+		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 	e := endpoint{server: s}
 	var err error

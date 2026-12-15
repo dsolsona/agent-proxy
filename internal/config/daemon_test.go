@@ -91,6 +91,8 @@ func TestCombinedConflicts(t *testing.T) {
 		{":5432", ":3131"},
 		{"LOCAL_MCP", "LOCAL_CLOUD"},
 		{"LOCAL_CLOUD", "KUBE_KEY"},
+		{"client.pem", "./cloud.key"},
+		{"env: STAGING_PASSWORD", "file: ./kube.pem"},
 		{"LOCAL_MCP", "STAGING_PASSWORD"},
 		{".local/github-client", ".local/../.local/control"},
 		{"env: LOCAL_MCP", "keyring: {account: github-app, service: agent-proxy}"}} {

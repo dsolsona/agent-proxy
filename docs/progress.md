@@ -383,3 +383,65 @@ examples/combined.yaml and git diff --check passed. Offline tests use
 missing files, an empty PATH and an occupied port. Reference checks cannot
 detect equal values stored under different names. Next run TestCombinedProcess
 and all six handlers with a synthetic installation grant, then local fixtures.
+
+## Unified daemon 5 — local acceptance on codex/ap-unified
+
+This supersedes the pre-implementation handoff. The branch starts at
+6c8c8ac after merged PR #2. The shared resolver (6c5f90a), v1 credential
+consumers (e15039c), supervisor (4f2a67e) and combined reader (a365807)
+are exercised together in this milestone.
+
+TestCombinedProcess built both CLIs and passed on the first run. One v2
+process denied HTTP, listed only the assigned MCP tool, denied the MCP token
+on PostgreSQL control, ran all three ap operations, stopped on SIGTERM with
+an active data connection and released every address. TestAllListeners
+used temporary certificates, an in-memory GitHub grant transport and a
+local TLS cluster backend. It exercised six simultaneous handlers, crossed
+CONNECT passwords, client certificate enforcement and cancellation with
+open tunnels and a WebSocket upgrade. Five race runs of gateway and
+database passed. Added a direct regression for daemon-owned refresh shutdown.
+
+Two review tests exposed gaps. Encoded gcloud output needed decoding to
+preserve secret bytes through CLI formatting. Checked the installed SDK
+formatter offline with synthetic data and tested exact size limits with a
+fake executable. Public TLS and pinned client certificate paths could
+alias secrets across modes. The checker now rejects those references.
+It cannot detect symlinks or equal values at different sources. V2 PostgreSQL
+passwords preserve spaces and newlines. V1 password files retain trimming.
+
+Guest versions were Ubuntu 24.04.5 amd64, Go 1.27.5 (module 1.27.1),
+Make 4.3, GCC 13.3.0, Docker client/server 29.10.2, Git 2.43.0, gh 2.45.0,
+socat 1.8.0.0, OpenSSL 3.0.13, curl 8.5.0, Google Cloud SDK 595.0.0,
+kind 0.33.0, kindest/node v1.37.0, kubectl v1.37.4, psql and PostgreSQL
+16.16, Python 3.12.16 and MCP SDK 1.26.0. The guest initially lacked gh,
+installed from the Ubuntu archive. No worker login was used.
+
+The first sequential release run passed with disposable client state.
+
+```sh
+make check
+go test -race -count=1 -timeout 45s ./...
+make test-github
+make test-cloud
+make test-kube
+(umask 022 && make test-postgres)
+make test-mcp
+git diff --check
+git status -sb
+```
+
+Repeated the entire sequence after tightening certificate conflict checks.
+Both runs passed without fixture failures or retries. The two PostgreSQL
+403 responses were expected denials. All seven examples passed. Local
+Markdown links and anchors checked out. The fixture scripts removed both
+kind clusters, database storage, scratch clients and temporary credentials.
+Removed the guest fixture images and newly created empty kind network.
+Verified no containers, volumes, images or running agent-proxy remained.
+Only Docker's default networks remained. Guest package and build caches
+may persist until teardown.
+
+No public smoke, live GitHub App, cloud identity, keyring or managed secret
+store was exercised. Synthetic grants and executables cannot establish
+live compatibility. No external blockers remain for local acceptance.
+Next run `make check` after integration, then the sequence above before
+release. Live provider trials need separate authorization.

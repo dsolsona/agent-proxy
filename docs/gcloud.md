@@ -7,6 +7,11 @@ and Service Networking. The proxy terminates TLS on this dedicated listener,
 then verifies upstream TLS and adds the host's access token. The ordinary
 HTTP listener cannot inject credentials.
 
+For a [combined gateway](README.md#resolve-host-secrets), put `listen` and
+`peer` under `cloud`. Convert `key`, `password` and `token` to source mappings.
+Keep `cert` as a path. Start the combined file once and keep the same
+`AP_PROXY` and client file settings. The cloud password must be unique.
+
 ## Prepare the gateway
 
 For a disposable test with stock gcloud and fake APIs, run `make test-cloud`.

@@ -256,3 +256,33 @@ func TestRefreshSurvivesCanceledCaller(t *testing.T) {
 		t.Error("canceled caller interrupted shared refresh", err)
 	}
 }
+
+func TestDaemonStopsRefresh(t *testing.T) {
+	cfg, _ := fixture(t)
+	life, stop := context.WithCancel(t.Context())
+	defer stop()
+	entered := make(chan struct{})
+	tr := roundTrip(func(r *http.Request) (*http.Response, error) {
+		close(entered)
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	s := tokens{lifetime: life, cfg: cfg, tr: tr, now: time.Now}
+	done := make(chan error, 1)
+	go func() { _, err := s.Token(t.Context()); done <- err }()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh never started")
+	}
+	stop()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("refresh survived shutdown")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("blocked refresh")
+	}
+	s.wg.Wait()
+}

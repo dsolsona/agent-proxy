@@ -1,20 +1,23 @@
 package secrets
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json/v2"
 	"encoding/pem"
-	"go.yaml.in/yaml/v3"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 
 	"agent-proxy/internal/config"
 )
@@ -32,7 +35,7 @@ func TestProvider(t *testing.T) {
 	for _, tc := range []struct{ source, name, args string }{
 		{"keyring: {service: agent, account: signing}", "secret-tool", "lookup service agent account signing"},
 		{"aws_secrets_manager: {secret_id: apps/github, region: us-east-1}", "aws", "secretsmanager get-secret-value --secret-id apps/github --region us-east-1 --query SecretString --output json --no-cli-pager"},
-		{"gcp_secret_manager: {project: sample-project, secret: github, version: latest}", "gcloud", "secrets versions access latest --project sample-project --secret github --quiet"},
+		{"gcp_secret_manager: {project: sample-project, secret: github, version: latest}", "gcloud", "secrets versions access latest --project sample-project --secret github --quiet --format=get[private](payload.data)"},
 	} {
 		var src config.SecretSource
 		if err := yaml.Unmarshal([]byte(tc.source), &src); err != nil {
@@ -44,6 +47,10 @@ func TestProvider(t *testing.T) {
 		payload := data
 		if tc.name == "aws" {
 			payload, _ = json.Marshal(string(data))
+		} else if tc.name == "gcloud" {
+			payload = []byte(base64.URLEncoding.EncodeToString(data))
+		} else {
+			payload = append(bytes.Clone(data), 10)
 		}
 		if err := os.WriteFile(d+"/pem", payload, 0600); err != nil {
 			t.Fatal(err)
@@ -57,7 +64,7 @@ cat "${0%/*}/pem"
 		}
 		raw, err := provider(t.Context(), src, d)
 		key, _ := parse(raw)
-		if err != nil || !k.Equal(key) {
+		if err != nil || !bytes.Equal(raw, data) || !k.Equal(key) {
 			t.Fatal(tc.name, err)
 		}
 		for _, script := range []string{"echo private-diagnostic >&2; exit 1", "head -c 70000 /dev/zero", "true"} {
@@ -82,7 +89,7 @@ func TestHelperOutputLimit(t *testing.T) {
 		cmd := exec.CommandContext(t.Context(), "head", "-c", size, "/dev/zero")
 		cmd.Stdout = &out
 		err := cmd.Run()
-		if size == "65536" && (err != nil || out.buf.Len() != maxKey) || size == "70000" && (err == nil || out.buf.Len() > maxKey) {
+		if size == "65536" && (err != nil || out.buf.Len() != maxSecret) || size == "70000" && (err == nil || out.buf.Len() > maxSecret) {
 			t.Errorf("size %s retained %d, err %v", size, out.buf.Len(), err)
 		}
 	}
@@ -103,6 +110,26 @@ func TestResolveAWS(t *testing.T) {
 		cancel()
 		if string(got) != want || (err == nil) != (want != "") || err != nil && strings.Contains(err.Error(), "sentinel") {
 			t.Fatal("unsafe result", err)
+		}
+	}
+}
+
+func TestGCPBytes(t *testing.T) {
+	var s config.SecretSource
+	if err := yaml.Unmarshal([]byte("gcp_secret_manager: {project: sample-project, secret: test, version: latest}"), &s); err != nil {
+		t.Fatal(err)
+	}
+	d := t.TempDir()
+	for _, value := range []string{" a\n ", strings.Repeat("a", 65536), strings.Repeat("a", 65537)} {
+		if err := os.WriteFile(d+"/encoded", []byte(base64.URLEncoding.EncodeToString([]byte(value))+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d+"/gcloud", []byte("#!/bin/sh\ncat \"${0%/*}/encoded\""), 0700); err != nil {
+			t.Fatal(err)
+		}
+		data, err := provider(t.Context(), s, d)
+		if len(value) <= 65536 && (err != nil || string(data) != value) || len(value) > 65536 && (err == nil || data != nil) {
+			t.Fatal("GCP byte framing", len(value), err)
 		}
 	}
 }

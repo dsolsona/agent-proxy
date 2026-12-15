@@ -9,8 +9,28 @@ Run `make fmt` after Go edits. Run `make check` to build both binaries, run
 race tests, check formatting, run vet and validate every example. Initial
 module downloads may need network access.
 
-Run these optional targets sequentially. Leave their ports free. Docker
-fixtures may pull images and download packages. Prefer a disposable environment.
+The default suite builds temporary CLI binaries for `TestCombinedProcess`
+and runs all six handlers with synthetic TLS and grant fixtures in
+`TestAllListeners`. Use `go test -race -count=5 ./internal/gateway ./internal/database`
+to repeat lifecycle tests. Keep GitHub grant transport injection internal.
+The default suite needs OpenSSL and makes no live provider calls.
+
+Run the local release checks sequentially in a disposable guest.
+
+```sh
+make check
+go test -race -count=1 -timeout 45s ./...
+make test-github
+make test-cloud
+make test-kube
+(umask 022 && make test-postgres)
+make test-mcp
+git diff --check
+git status -sb
+```
+
+Public smoke and live provider trials are separate opt-in checks.
+Leave fixture ports free. Docker fixtures may pull images and download packages.
 
 | Target | Requires | What it exercises |
 | --- | --- | --- |

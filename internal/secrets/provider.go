@@ -3,6 +3,7 @@ package secrets
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -14,6 +15,8 @@ import (
 
 	"agent-proxy/internal/config"
 )
+
+const maxSecret = 64 << 10
 
 var unavailable = errors.New("secret unavailable")
 
@@ -29,7 +32,7 @@ func Resolve(ctx context.Context, s config.SecretSource) ([]byte, error) {
 			return nil, unavailable
 		}
 		defer f.Close()
-		data, err = io.ReadAll(io.LimitReader(f, maxKey+1))
+		data, err = io.ReadAll(io.LimitReader(f, maxSecret+1))
 		if err != nil {
 			return nil, unavailable
 		}
@@ -42,7 +45,7 @@ func Resolve(ctx context.Context, s config.SecretSource) ([]byte, error) {
 }
 
 func checked(ctx context.Context, data []byte) ([]byte, error) {
-	if ctx.Err() != nil || len(data) == 0 || len(data) > maxKey {
+	if ctx.Err() != nil || len(data) == 0 || len(data) > maxSecret {
 		return nil, unavailable
 	}
 	return data, nil
@@ -54,7 +57,7 @@ type boundedOutput struct {
 }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
-	if b.buf.Len()+len(p) > maxKey+b.extra {
+	if b.buf.Len()+len(p) > maxSecret+b.extra {
 		return 0, unavailable
 	}
 	return b.buf.Write(p)
@@ -72,7 +75,7 @@ func provider(ctx context.Context, s config.SecretSource, dirs ...string) ([]byt
 		args = []string{"secretsmanager", "get-secret-value", "--secret-id", s.AWS.SecretID, "--region", s.AWS.Region, "--query", "SecretString", "--output", "json", "--no-cli-pager"}
 	case s.GCP != nil:
 		name = "gcloud"
-		args = []string{"secrets", "versions", "access", s.GCP.Version, "--project", s.GCP.Project, "--secret", s.GCP.Secret, "--quiet"}
+		args = []string{"secrets", "versions", "access", s.GCP.Version, "--project", s.GCP.Project, "--secret", s.GCP.Secret, "--quiet", "--format=get[private](payload.data)"}
 	case s.Keyring != nil:
 		name = "secret-tool"
 		args = []string{"lookup", "service", s.Keyring.Service, "account", s.Keyring.Account}
@@ -106,7 +109,9 @@ func provider(ctx context.Context, s config.SecretSource, dirs ...string) ([]byt
 	var out boundedOutput
 	// Allow JSON escaping and the helper's trailing newline outside the secret limit.
 	if s.AWS != nil {
-		out.extra = 5*maxKey + 4
+		out.extra = 5*maxSecret + 4
+	} else if s.GCP != nil {
+		out.extra = base64.URLEncoding.EncodedLen(maxSecret) + 2 - maxSecret
 	} else if s.Keyring != nil {
 		out.extra = 1
 	}
@@ -121,6 +126,15 @@ func provider(ctx context.Context, s config.SecretSource, dirs ...string) ([]byt
 			return nil, unavailable
 		}
 		data = []byte(value)
+	} else if s.GCP != nil {
+		// Ask for the encoded payload to avoid the CLI's UTF-8 conversion.
+		encoded := strings.TrimRight(string(data), "\r\n")
+		encoded = strings.NewReplacer("+", "-", "/", "_").Replace(encoded)
+		var err error
+		data, err = base64.URLEncoding.Strict().DecodeString(encoded)
+		if err != nil {
+			return nil, unavailable
+		}
 	} else if s.Keyring != nil {
 		data = bytes.TrimSuffix(data, []byte("\n"))
 	}

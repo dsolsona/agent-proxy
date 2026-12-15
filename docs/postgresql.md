@@ -6,6 +6,12 @@ Use `ap connect` to open a local port for a named database. The control port
 manages listeners. Point psql at the returned data port. To try this without
 a real database, run `make test-postgres` with Docker.
 
+For [version 2](README.md#migrate-two-v1-files), move `listen` and `peer` into
+`postgres`. Use sources for `control`, `password` and each resource's `secret`.
+For example, use `secret: {env: DB_PASSWORD}`. Upstream password files must
+contain the exact password including any intentional spaces. All assigned
+ports must be unique even if `ap connect` has yet to open them.
+
 ## Prepare the gateway
 
 Use a private account and a separate control port, data ports and secrets per

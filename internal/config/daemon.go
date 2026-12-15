@@ -101,17 +101,21 @@ func explicit(n *yaml.Node) bool {
 func conflicts(modes []Config) error {
 	var listeners, targets []netip.AddrPort
 	var clients, host []SecretSource
+	var certificates []string
 	for _, c := range modes {
 		listeners = append(listeners, c.Listen)
 		if g := c.GitHub; g != nil {
+			certificates = append(certificates, g.Cert)
 			clients = append(clients, g.ClientToken)
 			host = append(host, g.Key, g.PrivateKey)
 		}
 		if k := c.Kube; k != nil {
+			certificates = append(certificates, k.Cert, k.Client)
 			targets = append(targets, k.Server)
 			host = append(host, k.Key, k.Token)
 		}
 		if g := c.Cloud; g != nil {
+			certificates = append(certificates, g.Cert)
 			clients = append(clients, g.Password)
 			host = append(host, g.Key, g.Token)
 		}
@@ -149,6 +153,15 @@ func conflicts(modes []Config) error {
 			}
 		}
 		host = append(host, s)
+	}
+	// A PEM file can contain both a public certificate and a private key.
+	// Never provision a certificate path that also supplies a secret.
+	for _, path := range certificates {
+		for _, s := range host {
+			if sameSource(SecretSource{File: path}, s) {
+				return errors.New("certificate path reused for a secret")
+			}
+		}
 	}
 	return nil
 }

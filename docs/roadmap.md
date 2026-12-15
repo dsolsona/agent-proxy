@@ -1,12 +1,13 @@
 # Delivery plan
 
-## Next milestone
+## Unified daemon
 
-Follow the [one daemon and shared secrets plan](superpowers/plans/2026-12-15-unified-daemon.md).
-One foreground process owns all configured listeners in a single YAML file.
-Keep the existing protocol boundaries and v1 inputs. Share secret providers
-across all daemon credentials. Verify rollback, shutdown and concurrent use
-before adding new integrations.
+The [one daemon plan](superpowers/plans/2026-12-15-unified-daemon.md)
+is implemented. Version 2 combines up to six independent listeners with
+shared secret sources. Version 1 uses the same supervisor. See the
+[migration guide](README.md#migrate-two-v1-files) and [verification notes](progress.md).
+Keep offline and disposable integration checks as release gates. Live App
+and provider validation still require specific authorization.
 
 ## Capability history and backlog
 
