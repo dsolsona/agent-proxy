@@ -1,0 +1,36 @@
+# Delivery plan
+
+Proceed in order. A milestone is complete when its checks pass and the working
+example and limitations are documented. Keep changes local.
+
+1. **HTTP and HTTPS.** Validate YAML, enforce peer, domain, port and IP rules,
+   proxy ordinary HTTP and CONNECT, audit decisions. Check with real curl and
+   an isolated worker. Confirm that dropping proxy variables or stopping the
+   gateway leaves no direct egress. See the README for current verification.
+2. **gcloud compatibility experiment.** Use a disposable CA and fake upstream
+   with stock gcloud, credentials disabled and trust scoped to the child. Prove
+   Compute, Storage and a multi-API command through one interception port.
+   Check CONNECT, SNI, authority and upstream TLS identity together. Reject
+   unknown services, credential minting, mismatches and redirects to other
+   origins. Test streaming and document unsupported transports before claiming
+   broad coverage. Then add host token refresh with a dedicated identity.
+3. **kubectl.** Generate a credential-free guest kubeconfig. Bind each named
+   context to host RBAC. Strip caller auth and impersonation. Test discovery,
+   watches and streaming against a disposable cluster.
+4. **PostgreSQL.** Host control API authorizes named resources per worker.
+   ap connect staging opens a worker-specific host listener idempotently.
+   ap connections lists it. ap disconnect staging closes it and active sessions.
+   Bare disconnect selects the sole listener or fails on ambiguity. Support
+   configured ports or a reserved range, optional always-on, 15m default idle
+   after last session and cleanup on worker deletion. Test concurrent connects,
+   expiry, role enforcement, upstream TLS and lazy secret lookup with psql.
+   Introduce file, environment, keyring and cloud secret sources as needed.
+5. **MCP.** Aggregate assigned servers, namespace tools and check both listing
+   and direct invocation. Deny other methods by default. Test pagination and
+   direct calls to unlisted tools.
+6. **Later.** AWS single-port interception with service and region validation
+   before SigV4, MySQL, time-limited approvals and richer policy as needed.
+
+The guest ap wrapper configures stock clients and preserves streams, signals and
+exit status. No per-API ports or custom database tunnel. Keep the control plane
+local. Do not introduce a remote identity service.

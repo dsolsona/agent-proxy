@@ -1,0 +1,6 @@
+/.local/
+/bin/
+/config.yaml
+/.env
+*.key
+*.pem
