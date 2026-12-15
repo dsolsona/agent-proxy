@@ -199,7 +199,7 @@ No personal kubeconfig is imported.
 
 V3 supports the same secret mappings. Omit local passwords, tokens,
 server cert/key pairs and the kube client pin to use generated material
-under .local/ap/operator. Supply both cert and key together for an override.
+under the user config directory in agent-proxy/operator. Supply both cert and key together for an override.
 Keep upstream credentials explicit. See the effective policy offline with
 `bin/ap config show --effective -config examples/minimal.yaml`. The summary
 omits secret references and is not a replacement configuration.
@@ -213,3 +213,40 @@ A custom ca replaces system roots. TLS always verifies the configured
 hostname or IPv4 address. DNS uses absolute IPv4 queries per session,
 permits private networks, rejects mixed unsafe answers and loopback, and
 pins one validated address. Use an explicit IP for loopback databases.
+
+## Manage a local daemon on Linux
+
+Use a dedicated operator account. Start with a reviewed policy in
+config.yaml. For an account-free first run use examples/local.yaml.
+
+```sh
+bin/ap init -config examples/local.yaml
+bin/ap start
+bin/ap status
+bin/ap stop
+```
+
+State lives under `$XDG_CONFIG_HOME/agent-proxy` (default
+`~/.config/agent-proxy`). Keep operator/ and the original policy private.
+Only provision client/ to the intended client. The original working directory
+is recorded for relative paths. One daemon holds a lock on operator/.
+Control uses a private Unix socket with Linux peer UID checks in both
+directions. Start waits up to 45 seconds for readiness. Stop waits for
+the daemon to release its lock. No PID file or system trust edit is needed.
+See operator/audit.log for decisions. Managed startup errors are generic.
+
+V3 init generates omitted local auth and one-year scoped leaf certificates.
+Supply `--client-key FILE` for an explicitly pinned kube client certificate.
+Use dedicated self-signed server leaves for managed overrides. Init copies
+only public leaves and assigned client credentials. It reads explicit local
+secrets but does not fetch upstream tokens or request an App grant.
+Starting a GitHub listener does contact GitHub.
+
+Add `--keyring` to init to store generated daemon secrets in Secret Service
+under random accounts. The client still needs its local copies. Use
+`ap start` for that storage option. Foreground serve uses file defaults
+or explicit YAML sources. Repeat the same init command to keep existing
+material. Changes to policy bytes, location or storage mode fail closed.
+Stop and move the private state tree to a protected backup before a fresh
+init for edits or renewal. Reprovision clients and retire old keyring
+items separately. Never place operator state in a client checkout.

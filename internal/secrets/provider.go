@@ -188,3 +188,31 @@ func helperEnv(name string) []string {
 	}
 	return env
 }
+
+// GeneratedKeyring mutates only random, per-initialization accounts.
+// A nil value removes an item during rollback.
+func GeneratedKeyring(ctx context.Context, s config.SecretSource, value []byte) error {
+	if !s.Valid() || s.Keyring == nil || s.Keyring.Service != "agent-proxy" || !strings.HasPrefix(s.Keyring.Account, "generated.") {
+		return unavailable
+	}
+	args := []string{"store", "--label=agent-proxy"}
+	if value == nil {
+		args = []string{"clear"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/secret-tool", append(args, "service", s.Keyring.Service, "account", s.Keyring.Account)...)
+	cmd.Env = helperEnv("secret-tool")
+	cmd.Stdin = bytes.NewReader(value)
+	cmd.WaitDelay = time.Second
+	if cmd.Run() != nil {
+		return unavailable
+	}
+	if value != nil {
+		got, err := Resolve(ctx, s)
+		if err != nil || !bytes.Equal(got, value) {
+			return unavailable
+		}
+	}
+	return nil
+}

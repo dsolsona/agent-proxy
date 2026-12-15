@@ -3,16 +3,25 @@ package config
 import (
 	"errors"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 )
 
-const OperatorDir = ".local/ap/operator"
+func StateDir() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil || !filepath.IsAbs(base) {
+		return "", errors.New("absolute user config directory required")
+	}
+	return filepath.Join(base, "agent-proxy"), nil
+}
 
 // Defaults selects storage for omitted local credentials only.
 type Defaults struct {
+	operator      string
 	KeyringPrefix string
 	Generated     map[string]SecretSource
 }
@@ -21,7 +30,7 @@ func (d Defaults) local(s *SecretSource, name string) {
 	if *s != (SecretSource{}) {
 		return
 	}
-	s.File = OperatorDir + "/" + name
+	s.File = d.operator + "/" + name
 	if d.KeyringPrefix != "" {
 		*s = SecretSource{Keyring: &struct{ Service, Account string }{"agent-proxy", d.KeyringPrefix + "." + name}}
 	}
@@ -58,6 +67,11 @@ func address[T any](s *section[T], node *yaml.Node, port uint16) {
 
 func (d Defaults) expand(root *yaml.Node, v daemon[connections]) (daemon[Postgres], error) {
 	out := daemon[Postgres]{Version: 3, Worker: v.Worker, HTTP: v.HTTP, Cloud: v.Cloud, Kube: v.Kube, MCP: v.MCP, GitHub: v.GitHub}
+	base, err := StateDir()
+	if err != nil {
+		return out, err
+	}
+	d.operator = filepath.Join(base, "operator")
 	if field(root, "worker") == nil {
 		out.Worker = "local"
 	}
@@ -75,7 +89,7 @@ func (d Defaults) expand(root *yaml.Node, v daemon[connections]) (daemon[Postgre
 			if *key != (SecretSource{}) {
 				return invalidYAML
 			}
-			*cert = OperatorDir + "/" + mode + ".pem"
+			*cert = d.operator + "/" + mode + ".pem"
 			d.local(key, mode+".key")
 		} else if !key.Valid() {
 			return invalidYAML
@@ -102,7 +116,7 @@ func (d Defaults) expand(root *yaml.Node, v daemon[connections]) (daemon[Postgre
 			return out, err
 		}
 		if field(field(root, "kube"), "client") == nil {
-			k.Client = OperatorDir + "/client.pem"
+			k.Client = d.operator + "/client.pem"
 		}
 	}
 	if s := v.MCP; s != nil {

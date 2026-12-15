@@ -591,3 +591,14 @@ V3 keeps stricter legacy schemas unchanged. Tests exercise six defaults,
 redaction, invalid overrides and mixed PostgreSQL DNS answers. No live
 DNS or provider call. Next implement managed provisioning and test
 repeat init and failed startup in a temporary working directory.
+
+## Managed daemon
+
+make check, make test-keyring and git diff --check passed. Real ap
+subprocess checks cover repeat setup, failed binds, duplicate start,
+refusing a non-socket, stale socket recovery, status, stop and port reuse.
+The isolated keyring now also runs init twice and starts and stops with
+generated cloud and MCP credentials. State moved to the user config
+directory to avoid trusting the current checkout for client settings.
+Policy edits require fresh setup. No real provider or system trust changes.
+Next exercise concurrent psql ownership and provisioned kubectl.

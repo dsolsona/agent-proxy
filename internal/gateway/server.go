@@ -150,10 +150,18 @@ func prepare(ctx context.Context, c config.Config, l *slog.Logger, failed func()
 }
 
 func Run(ctx context.Context, modes []config.Config, l *slog.Logger) error {
-	return run(ctx, modes, l, net.Listen, nil)
+	return RunReady(ctx, modes, l, nil)
+}
+
+func RunReady(ctx context.Context, modes []config.Config, l *slog.Logger, ready func()) error {
+	return supervise(ctx, modes, l, net.Listen, nil, ready)
 }
 
 func run(parent context.Context, modes []config.Config, l *slog.Logger, listen func(string, string) (net.Listener, error), tr http.RoundTripper) error {
+	return supervise(parent, modes, l, listen, tr, nil)
+}
+
+func supervise(parent context.Context, modes []config.Config, l *slog.Logger, listen func(string, string) (net.Listener, error), tr http.RoundTripper, ready func()) error {
 	if len(modes) == 0 {
 		return errors.New("no listeners")
 	}
@@ -251,6 +259,9 @@ func run(parent context.Context, modes []config.Config, l *slog.Logger, listen f
 		})
 	}
 	l.Info("ready", "listeners", len(endpoints))
+	if ready != nil {
+		ready()
+	}
 	select {
 	case <-ctx.Done():
 		return nil
