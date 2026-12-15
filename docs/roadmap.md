@@ -4,10 +4,10 @@ Proceed in order. A milestone is complete when its checks pass and the working
 example and limitations are documented. Keep changes local.
 
 1. **HTTP and HTTPS.** Validate YAML, enforce peer, domain, port and IP rules,
-   proxy ordinary HTTP and CONNECT, audit decisions. In-memory checks pass. Next, start
-   the loopback example and run `make smoke` with real curl. Standalone releases
+   proxy ordinary HTTP and CONNECT, audit decisions. In-memory and live loopback checks passed
+   with curl (HTTP 403 denial, HTTP 200 forwarding and HTTPS CONNECT). Standalone releases
    require no VM. Defer microvm-helper integration to a separate project phase.
-2. **gcloud compatibility experiment.** Use a disposable CA and fake upstream
+2. **gcloud compatibility experiment (next).** Use a disposable CA and fake upstream
    with stock gcloud, credentials disabled and trust scoped to the child. Prove
    Compute, Storage and a multi-API command through one interception port.
    Check CONNECT, SNI, authority and upstream TLS identity together. Reject

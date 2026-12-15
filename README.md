@@ -6,7 +6,7 @@ with one YAML policy and an exact IPv4 peer check. It runs in the foreground
 and writes JSON decision logs to stderr.
 
 **Status** — Development preview. Use the loopback example for evaluation.
-Live network verification is pending. Cloud
+The loopback example passed live HTTP and HTTPS checks. Cloud
 authentication, kubectl, databases and MCP are planned in [the roadmap](docs/roadmap.md).
 
 ## Try it
