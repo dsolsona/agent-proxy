@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -70,9 +71,28 @@ func password(ctx context.Context, r config.Resource) string {
 }
 func upstream(ctx context.Context, r config.Resource, params map[string]string) *pgconn.HijackedConn {
 	secret := password(ctx, r)
-	pem, err := secrets.ReadPEM(r.CA)
-	pool := x509.NewCertPool()
-	if secret == "" || err != nil || !pool.AppendCertsFromPEM(pem) {
+	if secret == "" {
+		return nil
+	}
+	var pool *x509.CertPool
+	if !r.SystemRoots {
+		pem, err := secrets.ReadPEM(r.CA)
+		pool = x509.NewCertPool()
+		if err != nil || !pool.AppendCertsFromPEM(pem) {
+			return nil
+		}
+	}
+	target := r.Server
+	identity := target.Addr().String()
+	if r.Host != "" {
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", r.Host+".")
+		if err != nil {
+			return nil
+		}
+		target = pin(ips, r.UpstreamPort, r.Excluded)
+		identity = r.Host
+	}
+	if !config.Endpoint(target) {
 		return nil
 	}
 	// libpq environment options can add hosts, service files or alternate authentication.
@@ -85,16 +105,16 @@ func upstream(ctx context.Context, r config.Resource, params map[string]string) 
 	if err != nil {
 		return nil
 	}
-	c.Host = r.Server.Addr().String()
-	c.Port = r.Server.Port()
+	c.Host = target.Addr().String()
+	c.Port = target.Port()
 	c.RuntimeParams = params
 	c.User = r.Role
 	c.Database = r.Database
 	c.Password = secret
-	c.TLSConfig = &tls.Config{RootCAs: pool, ServerName: c.Host}
+	c.TLSConfig = &tls.Config{RootCAs: pool, ServerName: identity}
 	c.Fallbacks = nil
 	c.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return new(net.Dialer).DialContext(ctx, "tcp4", r.Server.String())
+		return new(net.Dialer).DialContext(ctx, "tcp4", target.String())
 	}
 	pg, err := pgconn.ConnectConfig(ctx, c)
 	if err != nil {
@@ -151,4 +171,19 @@ func (m *Manager) session(ctx context.Context, client net.Conn, name string) {
 	client.Close()
 	raw.Conn.Close()
 	<-done
+}
+
+// DNS may name private databases, but never a loopback listener or special address.
+func pin(ips []netip.Addr, port uint16, excluded netip.AddrPort) netip.AddrPort {
+	var first netip.AddrPort
+	for i, ip := range ips {
+		a := netip.AddrPortFrom(ip.Unmap(), port)
+		if a == excluded || !config.Endpoint(a) || a.Addr().IsLoopback() {
+			return netip.AddrPort{}
+		}
+		if i == 0 {
+			first = a
+		}
+	}
+	return first
 }

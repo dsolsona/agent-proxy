@@ -582,3 +582,12 @@ password bytes were checked at the resolver, not against a live database.
 secret-tool 0.21.4 truncated a 65536-byte store to 8192 with exit zero.
 8000 bytes and trailing whitespace round-tripped. Next run make check
 with minimal configuration examples. No live providers tested.
+
+## Minimal v3 policies
+
+make check passed with eight examples. git diff --check and
+bin/ap config show --effective -config examples/minimal.yaml passed.
+V3 keeps stricter legacy schemas unchanged. Tests exercise six defaults,
+redaction, invalid overrides and mixed PostgreSQL DNS answers. No live
+DNS or provider call. Next implement managed provisioning and test
+repeat init and failed startup in a temporary working directory.

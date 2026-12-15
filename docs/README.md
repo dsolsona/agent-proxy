@@ -186,3 +186,30 @@ set -o pipefail
 secret-tool store --label=staging service agent-proxy account staging < .local/input &&
   secret-tool lookup service agent-proxy account staging | cmp -s .local/input -
 ```
+
+## Migrate to version 3
+
+Start with [minimal.yaml](../examples/minimal.yaml) and remove unused
+sections. Keep v1 or v2 to retain the original required fields. V3 defaults
+worker to local and uses the table's loopback ports and peer. Explicit
+listen and peer still work. HTTP defaults to ports 80 and 443. Always
+specify a mode and review the policy. Keep explicit GitHub grants and
+a dedicated Kubernetes token, server, cluster CA, context and upstream RBAC.
+No personal kubeconfig is imported.
+
+V3 supports the same secret mappings. Omit local passwords, tokens,
+server cert/key pairs and the kube client pin to use generated material
+under .local/ap/operator. Supply both cert and key together for an override.
+Keep upstream credentials explicit. See the effective policy offline with
+`bin/ap config show --effective -config examples/minimal.yaml`. The summary
+omits secret references and is not a replacement configuration.
+
+Replace postgres.resources with postgres.connections. Split server into
+host and optional upstream port (default 5432), rename role to user and
+secret to password. Move any fixed listener port to local_port. Remove
+first and last. Unassigned ports use 15432–16431 in name order, skipping
+fixed database ports and the control port. Review assignments after edits.
+A custom ca replaces system roots. TLS always verifies the configured
+hostname or IPv4 address. DNS uses absolute IPv4 queries per session,
+permits private networks, rejects mixed unsafe answers and loopback, and
+pins one validated address. Use an explicit IP for loopback databases.

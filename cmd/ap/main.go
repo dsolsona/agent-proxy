@@ -16,6 +16,12 @@ import (
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "config":
+			if err := show(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
 		case "connect", "connections", "disconnect":
 			if err := control(os.Args[1:]); err != nil {
 				fmt.Fprintln(os.Stderr, err)

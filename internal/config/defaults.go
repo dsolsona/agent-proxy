@@ -1,0 +1,147 @@
+package config
+
+import (
+	"errors"
+	"net/netip"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const OperatorDir = ".local/ap/operator"
+
+// Defaults selects storage for omitted local credentials only.
+type Defaults struct {
+	KeyringPrefix string
+	Generated     map[string]SecretSource
+}
+
+func (d Defaults) local(s *SecretSource, name string) {
+	if *s != (SecretSource{}) {
+		return
+	}
+	s.File = OperatorDir + "/" + name
+	if d.KeyringPrefix != "" {
+		*s = SecretSource{Keyring: &struct{ Service, Account string }{"agent-proxy", d.KeyringPrefix + "." + name}}
+	}
+	if d.Generated != nil {
+		d.Generated[name] = *s
+	}
+}
+
+type connections struct {
+	Control, Password SecretSource
+	Idle              time.Duration
+	Connections       map[string]struct {
+		Host, Database, User string
+		CA                   *string
+		Password             SecretSource
+		Port                 *uint16
+		LocalPort            *uint16 `yaml:"local_port"`
+		Always               bool
+	}
+}
+
+func address[T any](s *section[T], node *yaml.Node, port uint16) {
+	if s == nil {
+		return
+	}
+	loop := netip.MustParseAddr("127.0.0.1")
+	if field(node, "listen") == nil {
+		s.Listen = netip.AddrPortFrom(loop, port)
+	}
+	if field(node, "peer") == nil {
+		s.Peer = loop
+	}
+}
+
+func (d Defaults) expand(root *yaml.Node, v daemon[connections]) (daemon[Postgres], error) {
+	out := daemon[Postgres]{Version: 3, Worker: v.Worker, HTTP: v.HTTP, Cloud: v.Cloud, Kube: v.Kube, MCP: v.MCP, GitHub: v.GitHub}
+	if field(root, "worker") == nil {
+		out.Worker = "local"
+	}
+	address(v.HTTP, field(root, "http"), 3128)
+	address(v.Cloud, field(root, "cloud"), 3130)
+	address(v.Kube, field(root, "kube"), 3131)
+	address(v.Postgres, field(root, "postgres"), 3132)
+	address(v.MCP, field(root, "mcp"), 3133)
+	address(v.GitHub, field(root, "github"), 3134)
+	if s := v.HTTP; s != nil && s.Settings.Ports == nil {
+		s.Settings.Ports = []uint16{80, 443}
+	}
+	pair := func(mode string, cert *string, key *SecretSource) error {
+		if field(field(root, mode), "cert") == nil {
+			if *key != (SecretSource{}) {
+				return invalidYAML
+			}
+			*cert = OperatorDir + "/" + mode + ".pem"
+			d.local(key, mode+".key")
+		} else if !key.Valid() {
+			return invalidYAML
+		}
+		return nil
+	}
+	if s := v.Cloud; s != nil {
+		c := &s.Settings
+		if err := pair("cloud", &c.Cert, &c.Key); err != nil {
+			return out, err
+		}
+		d.local(&c.Password, "cloud.password")
+	}
+	if s := v.GitHub; s != nil {
+		g := &s.Settings
+		if err := pair("github", &g.Cert, &g.Key); err != nil {
+			return out, err
+		}
+		d.local(&g.ClientToken, "github.password")
+	}
+	if s := v.Kube; s != nil {
+		k := &s.Settings
+		if err := pair("kube", &k.Cert, &k.Key); err != nil {
+			return out, err
+		}
+		if field(field(root, "kube"), "client") == nil {
+			k.Client = OperatorDir + "/client.pem"
+		}
+	}
+	if s := v.MCP; s != nil {
+		d.local(&s.Settings.Token, "mcp.token")
+	}
+	if s := v.Postgres; s != nil {
+		p := Postgres{First: 15432, Last: 16431, Idle: s.Settings.Idle, Control: s.Settings.Control, Password: s.Settings.Password, Resources: map[string]Resource{}}
+		d.local(&p.Control, "postgres.control")
+		d.local(&p.Password, "postgres.password")
+		for name, c := range s.Settings.Connections {
+			if !ValidHost(c.Host) || c.Port != nil && *c.Port == 0 || c.LocalPort != nil && *c.LocalPort == 0 {
+				return out, errors.New("invalid postgres host or port")
+			}
+			port := uint16(5432)
+			if c.Port != nil {
+				port = *c.Port
+			}
+			r := Resource{Database: c.Database, Role: c.User, Always: c.Always, Secret: c.Password, SystemRoots: c.CA == nil}
+			if c.CA != nil {
+				r.CA = *c.CA
+			}
+			if c.LocalPort != nil {
+				r.Port = *c.LocalPort
+			}
+			if ip, err := netip.ParseAddr(c.Host); err == nil {
+				r.Server = netip.AddrPortFrom(ip, port)
+			} else {
+				if strings.Trim(c.Host, "0123456789.") == "" {
+					return out, invalidYAML
+				}
+				if v.HTTP != nil {
+					r.Excluded = v.HTTP.Listen
+				}
+				r.Host = c.Host
+				r.UpstreamPort = port
+			}
+			p.Resources[name] = r
+		}
+		out.Postgres = &section[Postgres]{Listen: s.Listen, Peer: s.Peer, Settings: p}
+	}
+	return out, nil
+}

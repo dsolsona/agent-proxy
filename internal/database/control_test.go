@@ -119,3 +119,16 @@ func TestPasswordBytes(t *testing.T) {
 		t.Fatal("lost legacy trimming")
 	}
 }
+
+func TestPin(t *testing.T) {
+	ip := netip.MustParseAddr("10.1.2.3")
+	excluded := netip.MustParseAddrPort("10.2.3.4:5432")
+	if pin([]netip.Addr{ip}, 5432, excluded) != netip.AddrPortFrom(ip, 5432) {
+		t.Fatal("wrong destination")
+	}
+	for _, bad := range []string{"127.0.0.1", "10.2.3.4", "169.254.169.254", "0.0.0.0", "::1"} {
+		if pin([]netip.Addr{ip, netip.MustParseAddr(bad)}, 5432, excluded).IsValid() {
+			t.Error(bad)
+		}
+	}
+}

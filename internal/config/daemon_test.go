@@ -151,3 +151,38 @@ func TestLegacyAlternatives(t *testing.T) {
 		}
 	}
 }
+
+func TestMinimal(t *testing.T) {
+	b, err := os.ReadFile("../../examples/minimal.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	modes, err := ReadDaemon(strings.NewReader(doc))
+	if err != nil || len(modes) != 6 {
+		t.Fatal(err)
+	}
+	for i, p := range []uint16{3128, 3130, 3131, 3132, 3133, 3134} {
+		c := modes[i]
+		if c.Listen.Port() != p || c.Listen.Addr() != c.Peer || !c.Peer.IsLoopback() {
+			t.Fatal("defaults")
+		}
+	}
+	var result strings.Builder
+	if err := Show(&result, modes); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"CLOUD_TOKEN", "app.key", "agent-proxy", "CLUSTER_TOKEN"} {
+		if strings.Contains(result.String(), s) {
+			t.Fatal("secret reference disclosed")
+		}
+	}
+	for _, s := range []string{"local_port: 15432", "port: 5432", "443", "80", "[redacted]"} {
+		if !strings.Contains(result.String(), s) {
+			t.Error(s)
+		}
+	}
+	for _, pair := range [][2]string{{"version: 3", "version: 2"}, {"mode: allowlist", "ports: []\n  mode: allowlist"}, {"cloud:", "cloud:\n  listen: 127.0.0.1:3128"}, {"cloud:", "cloud:\n  cert: foo"}, {"connections:", "first: 2000\n  connections:"}, {"host: db.example.org", "host: 169.254.169.254"}, {"host: db.example.org", "host: 127.1"}, {"database: app", "port: 0\n      database: app"}, {"database: app", "local_port: 3131\n      database: app"}, {"database: app", "ca: ''\n      database: app"}, {"permissions: {contents: read}", "permissions: {}"}} {
+		reject(t, strings.Replace(doc, pair[0], pair[1], 1))
+	}
+}

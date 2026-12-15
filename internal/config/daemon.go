@@ -16,13 +16,13 @@ type section[T any] struct {
 	Peer     netip.Addr
 	Settings T `yaml:",inline"`
 }
-type daemon struct {
+type daemon[P any] struct {
 	Version  int
 	Worker   string
 	HTTP     *section[Policy]
 	Cloud    *section[Cloud]
 	Kube     *section[Kube]
-	Postgres *section[Postgres]
+	Postgres *section[P]
 	MCP      *section[MCP]
 	GitHub   *section[GitHub]
 }
@@ -42,6 +42,10 @@ func strict(data []byte, v any) error {
 // Decode the original bytes both times so YAML re-encoding cannot change
 // the schema or the values. Never include decoder diagnostics in errors.
 func ReadDaemon(r io.Reader) ([]Config, error) {
+	return ReadManaged(r, Defaults{})
+}
+
+func ReadManaged(r io.Reader, defaults Defaults) ([]Config, error) {
 	var data bytes.Buffer
 	d := yaml.NewDecoder(io.TeeReader(r, &data))
 	var doc yaml.Node
@@ -66,9 +70,19 @@ func ReadDaemon(r io.Reader) ([]Config, error) {
 			return nil, err
 		}
 		modes = []Config{c}
-	case 2:
-		var d daemon
-		if err := strict(data.Bytes(), &d); err != nil {
+	case 2, 3:
+		var d daemon[Postgres]
+		if schema == 3 {
+			var v daemon[connections]
+			if err := strict(data.Bytes(), &v); err != nil {
+				return nil, err
+			}
+			var err error
+			d, err = defaults.expand(root, v)
+			if err != nil {
+				return nil, err
+			}
+		} else if err := strict(data.Bytes(), &d); err != nil {
 			return nil, err
 		}
 		if s := d.HTTP; s != nil {
@@ -99,7 +113,7 @@ func ReadDaemon(r io.Reader) ([]Config, error) {
 			modes[i].Version, modes[i].Worker = d.Version, d.Worker
 		}
 	default:
-		return nil, errors.New("expected version 1 or 2")
+		return nil, errors.New("expected version 1, 2 or 3")
 	}
 	for _, c := range modes {
 		if err := c.validate(); err != nil {
