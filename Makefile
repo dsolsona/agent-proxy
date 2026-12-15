@@ -27,3 +27,7 @@ test-cloud: build
 .PHONY: test-kube
 test-kube: build
 	bash integration/kube.sh
+
+.PHONY: test-postgres
+test-postgres: build
+	bash integration/postgres.sh

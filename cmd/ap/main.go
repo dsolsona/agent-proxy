@@ -9,6 +9,16 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "connect", "connections", "disconnect":
+			if err := control(os.Args[1:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
 	if len(os.Args) < 2 || os.Args[1] != "gcloud" || os.Getenv("AP_CA") == "" || os.Getenv("AP_PROXY") == "" || os.Getenv("AP_CONFIG") == "" {
 		fmt.Fprintln(os.Stderr, "usage: AP_CA=... AP_PROXY=... AP_CONFIG=... ap gcloud ...")
 		os.Exit(2)

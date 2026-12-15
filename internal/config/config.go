@@ -14,13 +14,14 @@ import (
 )
 
 type Config struct {
-	Version int
-	Worker  string
-	Listen  netip.AddrPort
-	Peer    netip.Addr
-	HTTP    Policy
-	Cloud   *Cloud
-	Kube    *Kube
+	Version  int
+	Worker   string
+	Listen   netip.AddrPort
+	Peer     netip.Addr
+	HTTP     Policy
+	Cloud    *Cloud
+	Kube     *Kube
+	Postgres *Postgres
 }
 
 type Kube struct {
@@ -60,9 +61,15 @@ func Read(r io.Reader) (Config, error) {
 		return Config{}, errors.New("invalid listener port or incompatible peer")
 	}
 	p := c.HTTP
-	if c.Cloud != nil || c.Kube != nil {
+	if c.Cloud != nil || c.Kube != nil || c.Postgres != nil {
 		if c.Listen.Addr().String() != "127.0.0.1" || c.Peer != local || p.Mode != "" || p.Ports != nil || p.Allow != nil || p.Deny != nil || p.Block != nil {
 			return Config{}, errors.New("dedicated loopback listener required")
+		}
+		if db := c.Postgres; db != nil {
+			if c.Cloud != nil || c.Kube != nil {
+				return Config{}, errors.New("multiple listeners")
+			}
+			return c, db.validate(c.Listen)
 		}
 		if k := c.Kube; k != nil {
 			if c.Cloud != nil || !Name(k.Context) || k.CA == "" || k.Token == "" || !Endpoint(k.Server) || k.Server == c.Listen {

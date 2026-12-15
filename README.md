@@ -153,3 +153,38 @@ The gateway rebuilds headers, verifies upstream TLS and rejects redirects.
 Streaming covers watches, logs and v5 WebSocket exec. Legacy SPDY and port
 forwarding are unsupported. `make test-kube` creates and removes a kind cluster
 and grants temporary exec rights inside it solely for the test.
+
+### PostgreSQL
+
+Run `make test-postgres` with Docker, openssl and psql for a disposable TLS
+database. One process serves one authenticated client policy. Use separate
+ports and independent random secrets per client. For a copy of
+`examples/postgres.yaml`, provision the host CA and upstream password file,
+then create the two local secrets and share only those with the client.
+
+```sh
+umask 077
+mkdir -p .local
+openssl rand -hex 32 >.local/control
+openssl rand -hex 32 >.local/client-password
+bin/agent-proxy serve -config config.yaml
+# Separate client shell
+export AP_CONTROL=127.0.0.1:3132 AP_TOKEN=.local/control
+port=$(bin/ap connect staging)
+bin/ap connections
+PGPASSWORD="$(cat .local/client-password)" psql "host=127.0.0.1 port=$port user=reader dbname=app sslmode=disable"
+bin/ap disconnect staging
+```
+
+The client password travels in cleartext on trusted loopback. Protect local
+ports from other users, including during restarts. Use standard protocol 3.0.
+No cancel channel. Disconnect closes sockets, which may leave a running query
+until PostgreSQL detects the disconnect. Set server-side statement limits.
+pgx handles verified TLS and upstream authentication. Set the exact IPv4
+certificate SAN. Run the host without PG-prefixed environment variables.
+The host reads `secret` on each authenticated session or accepts `env: DB_PASSWORD`
+instead. Set `port` per resource or allocate from `first` through `last`.
+`always: true` opens on startup and exempts a listener from expiry until
+explicit disconnect. Otherwise `idle` defaults to 15m after the last socket
+closes. Bare disconnect requires exactly one listener. The database role
+enforces SQL permissions. Use a dedicated role without elevated memberships.

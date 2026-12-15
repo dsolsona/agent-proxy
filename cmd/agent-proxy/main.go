@@ -1,6 +1,8 @@
 package main
 
 import (
+	"agent-proxy/internal/database"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +12,8 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"agent-proxy/internal/cloud"
@@ -71,6 +75,17 @@ func run(args []string, logger *slog.Logger) error {
 			return err
 		}
 	}
+	if cfg.Postgres != nil {
+		manager, err := database.New(cfg, logger)
+		if err != nil {
+			return err
+		}
+		defer manager.Close()
+		server.Handler = manager
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		go func() { <-ctx.Done(); server.Close() }()
+	}
 	handler := server.Handler
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, e := netip.ParseAddrPort(r.RemoteAddr)
@@ -82,5 +97,9 @@ func run(args []string, logger *slog.Logger) error {
 		handler.ServeHTTP(w, r)
 	})
 	logger.Info("starting", "worker", cfg.Worker, "listen", server.Addr)
-	return server.ListenAndServe()
+	err = server.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStrictConfig(t *testing.T) {
@@ -51,6 +52,22 @@ func TestDedicated(t *testing.T) {
 			if _, err := Read(strings.NewReader(string(data) + extra)); err == nil {
 				t.Fatal(extra)
 			}
+		}
+	}
+}
+
+func TestPostgres(t *testing.T) {
+	data, err := os.ReadFile("../../examples/postgres.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Read(strings.NewReader(string(data)))
+	if err != nil || c.Postgres.Idle != 15*time.Minute {
+		t.Fatal(err)
+	}
+	for _, extra := range []string{"      env: DB_PASSWORD", "      nonsense: yes", "  idle: -1s", "  resources: {}", "cloud: {}"} {
+		if _, err := Read(strings.NewReader(string(data) + extra)); err == nil {
+			t.Fatal(extra)
 		}
 	}
 }

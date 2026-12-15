@@ -1,0 +1,84 @@
+package database
+
+import (
+	"log/slog"
+	"net"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"agent-proxy/internal/config"
+)
+
+func TestLifecycle(t *testing.T) {
+	d := t.TempDir()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+	p := &config.Postgres{Control: d + "/control", Password: d + "/password", First: 17000, Last: 17050, Idle: 150 * time.Millisecond, Resources: map[string]config.Resource{"one": {}, "fixed": {Port: port, Always: true}}}
+	c := config.Config{Listen: netip.MustParseAddrPort("127.0.0.1:3132"), Postgres: p}
+	for _, file := range []string{p.Control, p.Password} {
+		if err := os.WriteFile(file, []byte(strings.Repeat(file, 3)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := New(c, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	request := func(path string, status int) string {
+		req := httptest.NewRequest("POST", "/"+path, nil)
+		req.Host = c.Listen.String()
+		req.Header.Set("Authorization", "Bearer "+m.control)
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Errorf("%s: %d", path, w.Code)
+		}
+		return strings.TrimSpace(w.Body.String())
+	}
+	request("connect/absent", 403)
+	first := request("connect/one", 200)
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			if request("connect/one", 200) != first {
+				t.Error("duplicate")
+			}
+		})
+	}
+	wg.Wait()
+	request("disconnect", 409)
+	conn, err := net.Dial("tcp4", "127.0.0.1:"+first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	time.Sleep(2 * p.Idle)
+	if !strings.Contains(request("connections", 200), "one ") {
+		t.Fatal("active session expired")
+	}
+	conn.Close()
+	for deadline := time.Now().Add(3 * time.Second); strings.Contains(request("connections", 200), "one "); {
+		if time.Now().After(deadline) {
+			t.Fatal("did not expire")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if request("connections", 200) != "fixed "+ln.Addr().String() {
+		t.Fatal("always-on expired")
+	}
+	request("disconnect", 200)
+	request("disconnect", 409)
+	request("connect/one", 200)
+	m.Close()
+	request("connections", 403)
+}

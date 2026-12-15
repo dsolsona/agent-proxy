@@ -27,4 +27,16 @@ An overlapping trial collided on 3131 and CoreDNS readiness delayed cleanup.
 The script now varies the port, checks the process and uses an already running
 static pod. make check and git diff --check passed. No external cluster tested.
 
-Next implement ap connect staging and exercise stock psql against postgres:16.
+## PostgreSQL
+
+make check, git diff --check and make test-postgres passed. Stock psql 16
+against Docker postgres:16 returned reader|t from current_user and pg_stat_ssl.
+Missing then restored secret, bad CA, local password, unassigned resource,
+invalid control token, startup options, role mismatch and SET ROLE denials
+were exercised. Disconnect cut a sleeping psql session. SIGTERM closed the
+reopened port. Race tests check concurrent idempotence, fixed and dynamic
+allocation, ambiguous disconnect, expiry after socket close and always-on.
+pgx handles negotiation and authentication. Local secrets require trusted
+loopback. No query cancellation or live secret provider verified.
+
+Next test namespaced MCP tools/list and tools/call against local servers.
