@@ -20,6 +20,12 @@ type Config struct {
 	Peer    netip.Addr
 	HTTP    Policy
 	Cloud   *Cloud
+	Kube    *Kube
+}
+
+type Kube struct {
+	Context, CA, Token string
+	Server             netip.AddrPort
 }
 
 type Cloud struct{ Cert, Key, Token, Refresh string }
@@ -54,9 +60,15 @@ func Read(r io.Reader) (Config, error) {
 		return Config{}, errors.New("invalid listener port or incompatible peer")
 	}
 	p := c.HTTP
-	if c.Cloud != nil {
+	if c.Cloud != nil || c.Kube != nil {
 		if c.Listen.Addr().String() != "127.0.0.1" || c.Peer != local || p.Mode != "" || p.Ports != nil || p.Allow != nil || p.Deny != nil || p.Block != nil {
 			return Config{}, errors.New("dedicated loopback listener required")
+		}
+		if k := c.Kube; k != nil {
+			if c.Cloud != nil || !Name(k.Context) || k.CA == "" || k.Token == "" || !Endpoint(k.Server) || k.Server == c.Listen {
+				return Config{}, errors.New("invalid dedicated kube context")
+			}
+			return c, nil
 		}
 		if c.Cloud.Cert == "" || c.Cloud.Key == "" || (c.Cloud.Token == "") == (c.Cloud.Refresh == "") || c.Cloud.Refresh != "" && !filepath.IsAbs(c.Cloud.Refresh) {
 			return Config{}, errors.New("cloud requires cert, key and exactly one token file or absolute refresh program")
@@ -155,4 +167,21 @@ func (p Policy) Public(ip netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+func Name(s string) bool {
+	if len(s) == 0 || len(s) > 63 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func Endpoint(a netip.AddrPort) bool {
+	ip := a.Addr()
+	return a.Port() != 0 && ip.Is4() && (ip.IsPrivate() || ip.IsLoopback() || Policy{}.Public(ip))
 }

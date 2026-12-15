@@ -17,4 +17,14 @@ host helper rotation/failure, synthetic bearer replacement, redaction, service,
 SNI, authority, query credentials and redirect denials. No live IAM, real token
 refresh or public upstream tested. See README for transport and isolation limits.
 
-Next run kubectl --kubeconfig /tmp/ap-kind get nodes and test scoped RBAC.
+## Kubernetes
+
+kubectl --kubeconfig /tmp/ap-kind get nodes showed Ready. Removed ap-test.
+make test-kube passed on a fresh Docker kind v1.37.0 cluster with discovery,
+pod list, watch events, API logs, WebSocket etcd --version exec and forbidden
+secret reads under the configured service account despite caller impersonation.
+An overlapping trial collided on 3131 and CoreDNS readiness delayed cleanup.
+The script now varies the port, checks the process and uses an already running
+static pod. make check and git diff --check passed. No external cluster tested.
+
+Next implement ap connect staging and exercise stock psql against postgres:16.

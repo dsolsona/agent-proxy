@@ -23,3 +23,7 @@ smoke:
 .PHONY: test-cloud
 test-cloud: build
 	AP_GCLOUD_TEST=1 go test -count=1 -race -timeout 45s ./internal/cloud
+
+.PHONY: test-kube
+test-kube: build
+	bash integration/kube.sh

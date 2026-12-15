@@ -132,3 +132,24 @@ Anyone with listener access can exercise the identity's GET and HEAD permissions
 across these four services. Isolate the listener. This is HTTP/1.1 with one
 request per tunnel. No uploads, redirects, gRPC, gsutil or general SDK support.
 The wrapper sets defaults and execs the CLI. Client flags can bypass defaults.
+
+### Kubernetes
+
+Use one process per named context. Set the exact API IPv4 and port, cluster
+CA file and rotating service-account token file in a copy of
+`examples/kube.yaml`. The certificate must cover the configured IP. Grant only
+the intended permissions with Kubernetes RBAC. In a trusted loopback namespace run
+
+```sh
+bin/agent-proxy kubeconfig -config config.yaml > client.yaml
+bin/agent-proxy serve -config config.yaml
+# Separate shell
+kubectl --kubeconfig client.yaml api-resources
+```
+
+The client file contains no credentials. Every process reaching that local HTTP
+port shares the context's permissions. Keep the host files outside client reach.
+The gateway rebuilds headers, verifies upstream TLS and rejects redirects.
+Streaming covers watches, logs and v5 WebSocket exec. Legacy SPDY and port
+forwarding are unsupported. `make test-kube` creates and removes a kind cluster
+and grants temporary exec rights inside it solely for the test.

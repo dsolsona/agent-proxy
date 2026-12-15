@@ -40,3 +40,17 @@ func TestPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestDedicated(t *testing.T) {
+	for _, file := range []string{"cloud", "kube"} {
+		data, err := os.ReadFile("../../examples/" + file + ".yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, extra := range []string{"http: {mode: allow_all, ports: [443]}", "  unexpected: true", "  token: duplicated"} {
+			if _, err := Read(strings.NewReader(string(data) + extra)); err == nil {
+				t.Fatal(extra)
+			}
+		}
+	}
+}

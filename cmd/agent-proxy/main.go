@@ -14,6 +14,7 @@ import (
 
 	"agent-proxy/internal/cloud"
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/kube"
 	"agent-proxy/internal/proxy"
 )
 
@@ -26,8 +27,8 @@ func main() {
 }
 
 func run(args []string, logger *slog.Logger) error {
-	if len(args) == 0 || args[0] != "check" && args[0] != "serve" {
-		return errors.New("usage: agent-proxy {check|serve} -config FILE")
+	if len(args) == 0 || args[0] != "check" && args[0] != "serve" && args[0] != "kubeconfig" {
+		return errors.New("usage: agent-proxy {check|serve|kubeconfig} -config FILE")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	path := flags.String("config", "config.yaml", "gateway YAML file")
@@ -50,6 +51,9 @@ func run(args []string, logger *slog.Logger) error {
 		fmt.Println("configuration valid")
 		return nil
 	}
+	if args[0] == "kubeconfig" {
+		return kube.Write(os.Stdout, cfg)
+	}
 	server := http.Server{
 		Addr: cfg.Listen.String(), Handler: proxy.New(cfg, logger),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 60 * time.Second,
@@ -57,6 +61,12 @@ func run(args []string, logger *slog.Logger) error {
 	}
 	if cfg.Cloud != nil {
 		server.Handler, err = cloud.New(*cfg.Cloud, logger)
+		if err != nil {
+			return err
+		}
+	}
+	if cfg.Kube != nil {
+		server.Handler, err = kube.New(cfg, logger)
 		if err != nil {
 			return err
 		}
