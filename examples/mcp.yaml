@@ -1,0 +1,13 @@
+version: 1
+worker: local
+listen: 127.0.0.1:3133
+peer: 127.0.0.1
+mcp:
+  token: .local/mcp-client
+  servers:
+    docs:
+      address: 127.0.0.1:8101
+      tools: [lookup]
+    notes:
+      address: 127.0.0.1:8102
+      tools: [lookup]

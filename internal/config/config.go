@@ -22,6 +22,7 @@ type Config struct {
 	Cloud    *Cloud
 	Kube     *Kube
 	Postgres *Postgres
+	MCP      *MCP
 }
 
 type Kube struct {
@@ -61,9 +62,15 @@ func Read(r io.Reader) (Config, error) {
 		return Config{}, errors.New("invalid listener port or incompatible peer")
 	}
 	p := c.HTTP
-	if c.Cloud != nil || c.Kube != nil || c.Postgres != nil {
+	if c.Cloud != nil || c.Kube != nil || c.Postgres != nil || c.MCP != nil {
 		if c.Listen.Addr().String() != "127.0.0.1" || c.Peer != local || p.Mode != "" || p.Ports != nil || p.Allow != nil || p.Deny != nil || p.Block != nil {
 			return Config{}, errors.New("dedicated loopback listener required")
+		}
+		if c.MCP != nil {
+			if c.Cloud != nil || c.Kube != nil || c.Postgres != nil {
+				return Config{}, errors.New("multiple listeners")
+			}
+			return c, c.MCP.validate(c.Listen)
 		}
 		if db := c.Postgres; db != nil {
 			if c.Cloud != nil || c.Kube != nil {

@@ -39,4 +39,26 @@ allocation, ambiguous disconnect, expiry after socket close and always-on.
 pgx handles negotiation and authentication. Local secrets require trusted
 loopback. No query cancellation or live secret provider verified.
 
-Next test namespaced MCP tools/list and tools/call against local servers.
+## MCP
+
+make check, git diff --check and make test-mcp passed. Python mcp 1.26.0 in
+guest Docker initialized, listed and called two namespaced lookup tools against
+two local FastMCP servers. Private and unknown-server calls failed. Go race
+tests cover pagination both ways, duplicate JSON keys, missing credentials,
+repeated cursors, removed tools and denied methods. The SDK emitted a Pydantic
+lifespan warning without failing. Stateless JSON subset only.
+
+## Next action
+
+Repeat the standalone acceptance suite from the repository root with guest Docker
+and the CLI versions above. Run sequentially to avoid port collisions.
+
+```sh
+make check && make test-cloud && make test-kube && make test-postgres && make test-mcp
+git diff --check && git status -sb
+```
+
+Local priority checks complete. No live accounts, external clusters, paid
+services or laptop changes. Do not run make smoke for local-only work because
+it contacts example.com. Future live cloud validation needs explicit permission
+and an isolated least-privilege identity. No publishing authorized.

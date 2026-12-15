@@ -31,3 +31,7 @@ test-kube: build
 .PHONY: test-postgres
 test-postgres: build
 	bash integration/postgres.sh
+
+.PHONY: test-mcp
+test-mcp: build
+	bash integration/mcp.sh

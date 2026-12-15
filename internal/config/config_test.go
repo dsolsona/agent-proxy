@@ -71,3 +71,15 @@ func TestPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestMCP(t *testing.T) {
+	data, err := os.ReadFile("../../examples/mcp.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for from, to := range map[string]string{"docs:": "bad__name:", "[lookup]": "[lookup,lookup]", ":8101": ":3133", "127.0.0.1:8101": "10.0.0.1:8101", "tools:": "other:"} {
+		if _, err := Read(strings.NewReader(strings.Replace(string(data), from, to, 1))); err == nil {
+			t.Fatal(to)
+		}
+	}
+}

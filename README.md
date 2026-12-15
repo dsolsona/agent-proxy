@@ -1,17 +1,17 @@
 # agent-proxy
 
-A standalone local gateway for AI agents. The first implementation
-forwards HTTP and tunnels HTTPS with CONNECT. It runs one listener per process,
-with one YAML policy and an exact IPv4 peer check. It runs in the foreground
-and writes JSON decision logs to stderr.
+A standalone local gateway for AI agents. Each process has one YAML policy
+and a primary listener. Choose ordinary HTTP/CONNECT, scoped gcloud, Kubernetes,
+PostgreSQL control or MCP. The gateway runs in the foreground with JSON
+decision logs on stderr. PostgreSQL control also manages local data ports.
 
-**Status** — Development preview. Use the loopback example for evaluation.
-The loopback example passed live HTTP and HTTPS checks. Scoped cloud
-experiments are available. See [the roadmap](docs/roadmap.md).
+**Status** — Development preview. All five modes have local checks. Cloud
+tests use synthetic identities and fake services. Read the
+[handoff](docs/progress.md) for evidence and [roadmap](docs/roadmap.md) for scope.
 
 ## Try it
 
-Use Go 1.27.1 or newer. The race detector requires a supported platform and C
+Use Go 1.27.1 or newer and OpenSSL on Linux. The race detector requires a supported platform and C
 toolchain. From this directory run
 
 ```sh
@@ -80,8 +80,8 @@ For a private network, restrict access to the listener at the host firewall.
 ## Development
 
 `make fmt` formats Go files. `make check` builds, runs race tests, checks
-formatting, runs vet and validates the example. Tests use in-memory connections
-and a fake resolver. They require no live services. See [AGENTS.md](AGENTS.md)
+formatting, runs vet and validates every example. Tests use in-memory connections,
+loopback fixtures and a fake resolver. They require no external services. See [AGENTS.md](AGENTS.md)
 for development conventions.
 
 ### Optional development VM
@@ -188,3 +188,24 @@ instead. Set `port` per resource or allocate from `first` through `last`.
 explicit disconnect. Otherwise `idle` defaults to 15m after the last socket
 closes. Bare disconnect requires exactly one listener. The database role
 enforces SQL permissions. Use a dedicated role without elevated memberships.
+
+### MCP
+
+Run `make test-mcp` with guest Docker to exercise a Python SDK client and two
+disposable FastMCP servers on loopback ports 3133, 8101 and 8102. To serve
+your own local tools, edit a copy of `examples/mcp.yaml`, create a private
+random client token with `openssl rand -hex 32` and point `token` at its file.
+Start the gateway with `bin/agent-proxy serve -config config.yaml`. Configure
+the assigned client with HTTP endpoint `http://127.0.0.1:3133/mcp` and
+`Authorization: Bearer <client-token>`. Keep the backends inaccessible to
+untrusted clients. This preview assumes trusted local backend processes.
+
+The gateway supports stateless Streamable HTTP with JSON responses for
+[MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports).
+It handles initialization and [tool operations](https://modelcontextprotocol.io/specification/2025-06-18/server/tools).
+Other methods, browser origins, SSE and stateful sessions are unsupported.
+Each call rechecks the exact assignment and the backend catalog. For example,
+`notes__lookup` maps only to `lookup` on `notes`. The gateway walks up to 32
+pages per backend and returns 32 names per page. Listings are rebuilt per
+request and can change between pages. Treat tool descriptions and results
+as untrusted. Argument validation and tool effects belong to the backend.
