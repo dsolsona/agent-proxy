@@ -28,8 +28,18 @@ type gateway struct {
 }
 
 func New(c config.Config, l *slog.Logger) (http.Handler, error) {
-	tr := &http.Transport{DialContext: intercept.Dial, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: time.Minute, IdleConnTimeout: time.Minute, MaxResponseHeaderBytes: 64 << 10, DisableCompression: true}
-	return newGateway(c, l, tr, time.Now)
+	return newGateway(c, l, upstreamTransport(), time.Now)
+}
+
+func upstreamTransport() *http.Transport {
+	return &http.Transport{
+		DialContext:            intercept.Dial,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  time.Minute,
+		IdleConnTimeout:        time.Minute,
+		MaxResponseHeaderBytes: 64 << 10,
+		DisableCompression:     true,
+	}
 }
 
 func newGateway(c config.Config, l *slog.Logger, tr http.RoundTripper, now func() time.Time) (*gateway, error) {

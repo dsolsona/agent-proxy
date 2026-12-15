@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -100,10 +101,7 @@ func setup(t *testing.T, h http.Handler) *rig {
 	upstream.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	upstream.StartTLS()
 	t.Cleanup(upstream.Close)
-	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: f.roots}, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return new(net.Dialer).DialContext(ctx, "tcp", upstream.Listener.Addr().String())
-	}}
-	t.Cleanup(tr.CloseIdleConnections)
+	tr := fixtureTransport(t, upstream, f.roots)
 	g, err := newGateway(config.Config{GitHub: &cfg}, slog.New(slog.DiscardHandler), tr, now)
 	if err != nil {
 		t.Fatal(err)
@@ -197,24 +195,56 @@ func TestSanitizedResponses(t *testing.T) {
 	}
 }
 
+// Keep all production transport settings except the socket address and
+// trusted roots. In particular, preserve TLS hostname verification.
+func fixtureTransport(t *testing.T, server *httptest.Server, roots *x509.CertPool) *http.Transport {
+	t.Helper()
+	tr := upstreamTransport()
+	if tr.Proxy != nil {
+		t.Fatal("ambient upstream proxy enabled")
+	}
+	if tr.TLSClientConfig == nil {
+		tr.TLSClientConfig = &tls.Config{}
+	}
+	tr.TLSClientConfig.RootCAs = roots
+	tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}
+	t.Cleanup(tr.CloseIdleConnections)
+	return tr
+}
+
 func TestUpstreamTLS(t *testing.T) {
-	bad := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unverified origin reached") }))
-	defer bad.Close()
-	for _, trust := range []bool{true, false} {
-		roots := x509.NewCertPool()
-		if trust {
-			roots.AddCert(bad.Certificate())
-		}
-		tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, "tcp", bad.Listener.Addr().String())
-		}}
+	reject := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unverified origin reached") })
+	wrongName := httptest.NewTLSServer(reject)
+	defer wrongName.Close()
+	trusted := x509.NewCertPool()
+	trusted.AddCert(wrongName.Certificate())
+	untrusted := httptest.NewUnstartedServer(reject)
+	untrusted.TLS = &tls.Config{Certificates: []tls.Certificate{certificate(t, &config.GitHub{})}}
+	untrusted.StartTLS()
+	defer untrusted.Close()
+	for _, tc := range []struct {
+		server    *httptest.Server
+		roots     *x509.CertPool
+		wrongName bool
+	}{
+		{wrongName, trusted, true}, {untrusted, x509.NewCertPool(), false},
+	} {
+		tr := fixtureTransport(t, tc.server, tc.roots)
 		for _, host := range []string{"github.com", "api.github.com"} {
 			r, _ := http.NewRequest("GET", "https://"+host, nil)
-			if _, err := tr.RoundTrip(r); err == nil {
+			resp, err := tr.RoundTrip(r)
+			if err == nil {
+				resp.Body.Close()
 				t.Fatal("accepted TLS")
 			}
+			_, mismatch := errors.AsType[x509.HostnameError](err)
+			_, unknown := errors.AsType[x509.UnknownAuthorityError](err)
+			if tc.wrongName && !mismatch || !tc.wrongName && !unknown {
+				t.Error("unexpected TLS failure", err)
+			}
 		}
-		tr.CloseIdleConnections()
 	}
 }
 

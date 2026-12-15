@@ -285,3 +285,12 @@ each client can cancel its own wait. Failure backoff still applies to real
 grant failures. Five race runs of RefreshSurvives, TestTokens and
 GrantPagination, make check and git diff --check passed. Next exercise
 the production transport with local TLS fixtures.
+
+## PR 2 review — TLS coverage
+
+The previous negative test built its own transport. The local grant and
+data fixtures now use the production factory, replacing only socket dialing
+and trusted roots. Both upstream hostnames produce the intended certificate
+errors for a trusted wrong name and an unknown issuer with a correct name.
+go test -race ./internal/githubapp -run 'UpstreamTLS|Boundary', make check
+and git diff --check passed. Next rerun the baseline and opt-in suites.
