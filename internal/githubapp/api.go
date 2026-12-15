@@ -129,21 +129,34 @@ func (s *tokens) apiRoute(r *http.Request) operation {
 	return operation{repo, "create"}
 }
 
-func safeLinks(r *http.Request, header string) string {
+func (s *tokens) safeLinks(r *http.Request, op operation, header string) string {
 	if header == "" || r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/issues") && !strings.HasSuffix(r.URL.Path, "/pulls") {
+		return ""
+	}
+	// GitHub may canonicalize a named repository to its numeric ID.
+	// Only rewrite links for this pinned repository and this collection.
+	named := "<" + apiOrigin + r.URL.Path
+	var numeric string
+	for _, id := range s.pinned {
+		if id.Name == op.repo {
+			numeric = "<" + apiOrigin + "/repositories/" + strconv.FormatInt(id.ID, 10) + "/" + op.kind
+			break
+		}
+	}
+	if numeric == "" {
 		return ""
 	}
 	var links []string
 	for part := range strings.SplitSeq(header, ",") {
 		raw, rel, ok := strings.Cut(strings.TrimSpace(part), ">; rel=")
-		if !ok || !strings.HasPrefix(raw, "<"+apiOrigin+r.URL.Path+"?") || !slices.Contains([]string{`"next"`, `"last"`, `"prev"`, `"first"`}, rel) {
+		if !ok || !slices.Contains([]string{`"next"`, `"last"`, `"prev"`, `"first"`}, rel) {
 			return ""
 		}
-		_, query, _ := strings.Cut(raw, "?")
-		if !pagination(query) {
+		base, query, found := strings.Cut(raw, "?")
+		if !found || (base != named && base != numeric) || !pagination(query) {
 			return ""
 		}
-		links = append(links, raw+">; rel="+rel)
+		links = append(links, named+"?"+query+">; rel="+rel)
 	}
 	return strings.Join(links, ", ")
 }

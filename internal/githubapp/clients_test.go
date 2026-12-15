@@ -208,7 +208,7 @@ func fakeAPI(t *testing.T, w http.ResponseWriter, r *http.Request, created *atom
 			io.WriteString(w, `[{"title":"second-page"}]`)
 			return
 		}
-		w.Header().Set("Link", `<https://api.github.com/repos/demo/project/issues?per_page=1&page=2>; rel="next"`)
+		w.Header().Set("Link", `<https://api.github.com/repositories/7/issues?per_page=1&page=2>; rel="next"`)
 		io.WriteString(w, `[{"title":"fixture"}]`)
 	case "/graphql":
 		var doc struct {

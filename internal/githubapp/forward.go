@@ -126,7 +126,7 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 		}
 		body = bytes.NewReader(b)
 		w.Header().Set("Content-Type", "application/json")
-		if links := safeLinks(r, resp.Header.Get("Link")); links != "" {
+		if links := g.source.safeLinks(r, op, resp.Header.Get("Link")); links != "" {
 			w.Header().Set("Link", links)
 		}
 	}

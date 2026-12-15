@@ -256,3 +256,12 @@ test received 403. Allow one gzip encoding on authorized upload-pack POSTs
 only, with no decompression in the gateway. The CGI backend observed gzip.
 go test -race ./internal/githubapp -run RequestEncoding, make test-github,
 make check and git diff --check passed. Next exercise numeric REST links.
+
+## PR 2 review — numeric REST pagination
+
+Both issue and pull numeric links failed the new test. Resolve them against
+the pinned ID and exact collection, then return only validated name-based
+links. Wrong repositories, collections, origins and invalid queries are
+discarded. go test -race ./internal/githubapp -run CanonicalPagination,
+make test-github with a numeric next link, make check and git diff --check
+passed. Next verify the gh detail queries against stricter fake responses.

@@ -81,3 +81,30 @@ func TestResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalPagination(t *testing.T) {
+	for _, collection := range []string{"issues", "pulls"} {
+		path := "/repos/demo/project/" + collection
+		link := func(target string) string { return "<" + target + ">; rel=\"next\"" }
+		canonical := apiOrigin + "/repositories/7/" + collection + "?page=2"
+		named := apiOrigin + path + "?page=2"
+		for _, target := range []string{canonical, named, strings.Replace(canonical, "/7/", "/8/", 1), strings.Replace(canonical, "api.github.com", "example.invalid", 1), strings.Replace(canonical, collection, "actions", 1), canonical + "&access_token=bad", canonical + "&page=3"} {
+			f := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Link", link(target))
+				w.Write([]byte("[]"))
+			}))
+			resp, err := f.client(true, "").Get(apiOrigin + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			want := ""
+			if target == canonical || target == named {
+				want = link(named)
+			}
+			if resp.Header.Get("Link") != want {
+				t.Errorf("wrong pagination for %s", target)
+			}
+		}
+	}
+}
