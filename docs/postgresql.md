@@ -97,6 +97,8 @@ Connection overrides and positional database names are unsupported.
 For legacy control settings also set AP_DB_PASSWORD to the local password
 file path. Never use the upstream database password.
 
+The wrapper forwards INT, TERM, HUP and QUIT to psql and returns the
+child exit code, or 128 plus the signal number for signal termination.
 Each invocation holds a control connection until psql exits. The gateway
 releases a temporary listener after the final holder and database session
 leave. Explicit connect, pre-existing and always-on listeners retain their

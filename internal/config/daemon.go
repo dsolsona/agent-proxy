@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"reflect"
 
@@ -73,6 +74,9 @@ func ReadManaged(r io.Reader, defaults Defaults) ([]Config, error) {
 	case 2, 3:
 		var d daemon[Postgres]
 		if schema == 3 {
+			if !v3Types(root, "", 0) {
+				return nil, invalidYAML
+			}
 			var v daemon[connections]
 			if err := strict(data.Bytes(), &v); err != nil {
 				return nil, err
@@ -120,7 +124,7 @@ func ReadManaged(r io.Reader, defaults Defaults) ([]Config, error) {
 			return nil, err
 		}
 	}
-	if err := conflicts(modes); err != nil {
+	if err := conflicts(modes, "", sameSource); err != nil {
 		return nil, err
 	}
 	return modes, nil
@@ -157,10 +161,37 @@ func explicit(n *yaml.Node, legacy bool) bool {
 	return true
 }
 
-func conflicts(modes []Config) error {
+// CheckProvisioning repeats reference checks against existing file identities.
+// Offline decoding must never stat a host credential.
+func CheckProvisioning(modes []Config, clientKey string) error {
+	files := map[string]os.FileInfo{}
+	stat := func(path string) os.FileInfo {
+		if info, ok := files[path]; ok {
+			return info
+		}
+		info, _ := os.Stat(path)
+		files[path] = info
+		return info
+	}
+	return conflicts(modes, clientKey, func(a, b SecretSource) bool {
+		if sameSource(a, b) {
+			return true
+		}
+		if a.File == "" || b.File == "" {
+			return false
+		}
+		x, y := stat(a.File), stat(b.File)
+		return x != nil && y != nil && os.SameFile(x, y)
+	})
+}
+
+func conflicts(modes []Config, clientKey string, same func(SecretSource, SecretSource) bool) error {
 	var listeners, targets []netip.AddrPort
 	var clients, host []SecretSource
 	var certificates []string
+	if clientKey != "" {
+		clients = append(clients, SecretSource{File: clientKey})
+	}
 	for _, c := range modes {
 		listeners = append(listeners, c.Listen)
 		if g := c.GitHub; g != nil {
@@ -207,7 +238,7 @@ func conflicts(modes []Config) error {
 	}
 	for _, s := range clients {
 		for _, other := range host {
-			if sameSource(s, other) {
+			if same(s, other) {
 				return errors.New("client credential source reused")
 			}
 		}
@@ -217,7 +248,7 @@ func conflicts(modes []Config) error {
 	// Never provision a certificate path that also supplies a secret.
 	for _, path := range certificates {
 		for _, s := range host {
-			if sameSource(SecretSource{File: path}, s) {
+			if same(SecretSource{File: path}, s) {
 				return errors.New("certificate path reused for a secret")
 			}
 		}

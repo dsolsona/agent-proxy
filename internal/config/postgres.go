@@ -10,6 +10,7 @@ import (
 )
 
 type Postgres struct {
+	reserved          map[uint16]bool
 	Control, Password SecretSource
 	First, Last       uint16
 	Idle              time.Duration
@@ -36,6 +37,7 @@ func (p *Postgres) validate(listen netip.AddrPort) error {
 		p.Idle = 15 * time.Minute
 	}
 	used := map[uint16]bool{listen.Port(): true}
+	maps.Copy(used, p.reserved)
 	for name, r := range p.Resources {
 		if !Name(name) || r.Host == "" && !Endpoint(r.Server) || r.Server == listen || !Name(r.Role) || !Name(r.Database) || !r.SystemRoots && !validPath(r.CA) || !r.Secret.Valid() || r.Port == 0 && p.First == 0 || used[r.Port] {
 			return errors.New("invalid postgres resource")

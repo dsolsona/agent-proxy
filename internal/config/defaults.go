@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,8 +69,9 @@ func address[T any](s *section[T], node *yaml.Node, port uint16) {
 func (d Defaults) expand(root *yaml.Node, v daemon[connections]) (daemon[Postgres], error) {
 	out := daemon[Postgres]{Version: 3, Worker: v.Worker, HTTP: v.HTTP, Cloud: v.Cloud, Kube: v.Kube, MCP: v.MCP, GitHub: v.GitHub}
 	base, err := StateDir()
-	if err != nil {
-		return out, err
+	// Foreground policies with all credentials supplied need no HOME.
+	if d.Generated == nil {
+		d.Generated = map[string]SecretSource{}
 	}
 	d.operator = filepath.Join(base, "operator")
 	if field(root, "worker") == nil {
@@ -156,7 +158,73 @@ func (d Defaults) expand(root *yaml.Node, v daemon[connections]) (daemon[Postgre
 			}
 			p.Resources[name] = r
 		}
+		// Do not assign an automatic data port over another listener or a
+		// configured loopback upstream. Explicit conflicts still fail validation.
+		p.reserved = map[uint16]bool{}
+		reserve := func(a netip.AddrPort) {
+			if a.Addr() == s.Listen.Addr() {
+				p.reserved[a.Port()] = true
+			}
+		}
+		if v.HTTP != nil {
+			reserve(v.HTTP.Listen)
+		}
+		if v.Cloud != nil {
+			reserve(v.Cloud.Listen)
+		}
+		if v.GitHub != nil {
+			reserve(v.GitHub.Listen)
+		}
+		if v.Kube != nil {
+			reserve(v.Kube.Listen)
+			reserve(v.Kube.Settings.Server)
+		}
+		if v.MCP != nil {
+			reserve(v.MCP.Listen)
+			for _, backend := range v.MCP.Settings.Servers {
+				reserve(backend.Address)
+			}
+		}
+		for _, r := range p.Resources {
+			reserve(r.Server)
+		}
 		out.Postgres = &section[Postgres]{Listen: s.Listen, Peer: s.Peer, Settings: p}
 	}
+	if err != nil && (len(d.Generated) != 0 || v.Kube != nil && v.Kube.Settings.GenerateClient) {
+		return out, err
+	}
 	return out, nil
+}
+
+// yaml.v3 can coerce numbers and booleans into strings, parse octal ports,
+// and accept YAML 1.1 boolean spellings. Keep v1/v2 decoding unchanged.
+func v3Types(n *yaml.Node, key string, depth int) bool {
+	switch n.Kind {
+	case yaml.MappingNode:
+		for i := 0; i < len(n.Content); i += 2 {
+			k := n.Content[i]
+			if k.ShortTag() != "!!str" || !v3Types(n.Content[i+1], k.Value, depth+1) {
+				return false
+			}
+		}
+		return true
+	case yaml.SequenceNode:
+		for _, child := range n.Content {
+			if !v3Types(child, key, depth+1) {
+				return false
+			}
+		}
+		return true
+	case yaml.ScalarNode:
+		switch {
+		case depth == 1 && key == "version", depth == 2 && (key == "app_id" || key == "installation_id"), depth == 3 && key == "ports", depth == 4 && (key == "port" || key == "local_port"):
+			value, err := strconv.ParseUint(n.Value, 10, 64)
+			return n.ShortTag() == "!!int" && err == nil && strconv.FormatUint(value, 10) == n.Value
+		case depth == 4 && key == "always":
+			return n.ShortTag() == "!!bool" && (n.Value == "true" || n.Value == "false")
+		default:
+			return n.ShortTag() == "!!str"
+		}
+	}
+	return false
 }

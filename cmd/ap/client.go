@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -11,6 +13,7 @@ import (
 	"syscall"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/kube"
 )
 
 var unavailable = errors.New("client settings unavailable")
@@ -29,6 +32,32 @@ func clientDir() string {
 	return root + "/client"
 }
 
+// Provisioning installs a private directory. Do not follow links to
+// unrelated credentials or accept writable trust material.
+func clientFiles(dir string, names ...string) bool {
+	if dir == "" {
+		return false
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+		return false
+	}
+	for _, name := range names {
+		info, err = os.Lstat(filepath.Join(dir, name))
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 65536 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+			return false
+		}
+		mask := os.FileMode(0077)
+		if strings.HasSuffix(name, ".pem") {
+			mask = 0022
+		}
+		if info.Mode().Perm()&mask != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func provision(tool string) error {
 	mode := "postgres"
 	switch tool {
@@ -36,7 +65,6 @@ func provision(tool string) error {
 		mode = "github"
 	case "gcloud":
 		mode = "cloud"
-
 	}
 	if mode == "postgres" {
 		if os.Getenv("AP_CONTROL") != "" || os.Getenv("AP_TOKEN") != "" {
@@ -50,7 +78,16 @@ func provision(tool string) error {
 		}
 	}
 	dir := clientDir()
-	if dir == "" {
+	files := []string{mode + ".addr"}
+	if mode == "postgres" {
+		files = append(files, "postgres.control")
+		if tool == "psql" {
+			files = append(files, "postgres.password")
+		}
+	} else {
+		files = append(files, mode+".pem", mode+".password")
+	}
+	if !clientFiles(dir, files...) {
 		return unavailable
 	}
 	addr, err := os.ReadFile(dir + "/" + mode + ".addr")
@@ -84,20 +121,26 @@ func kubectl(args []string) error {
 	if dir == "" || len(args) < 2 || !config.Name(args[0]) {
 		return errors.New("usage: ap kubectl CONTEXT COMMAND ...")
 	}
+	if !clientFiles(dir, "kube.context") || !clientFiles(dir+"/kube", "config", args[0]+".pem", args[0]+".key", args[0]+"-gateway.pem") {
+		return unavailable
+	}
 	name, e := os.ReadFile(dir + "/kube.context")
-	if e != nil || string(name) != args[0] {
+	if e != nil || string(name) != args[0] || !assignedKubeconfig(dir, args[0]) {
 		return unavailable
 	}
 	for _, arg := range args[1:] {
-		if arg == "--" {
-			break
-		}
 		flag, _, _ := strings.Cut(arg, "=")
-		switch flag {
-		case "--kubeconfig", "--context", "--cluster", "--user", "--server", "--token", "--certificate-authority", "--client-certificate", "--client-key", "--insecure-skip-tls-verify", "--tls-server-name", "--proxy-url":
+		// kubectl normalizes underscores. A preceding option can consume a
+		// literal "--" as its value, so it cannot safely end this check.
+		switch strings.ReplaceAll(flag, "_", "-") {
+		case "--username", "--password", "--cache-dir", "--kubeconfig", "--context", "--cluster", "--user", "--server", "--token", "--certificate-authority", "--client-certificate", "--client-key", "--insecure-skip-tls-verify", "--tls-server-name", "--proxy-url":
 			return errors.New("conflicting kubectl settings")
 		}
-		if strings.HasPrefix(arg, "-s") {
+		// pflag expands boolean shorthands before a value-taking -s
+		// (for example -AsURL). Keep common attached namespace/output
+		// values, and require a separate value for ambiguous short forms.
+		if short, ok := strings.CutPrefix(flag, "-"); ok && !strings.HasPrefix(short, "-") &&
+			!strings.HasPrefix(short, "n") && !strings.HasPrefix(short, "o") && strings.Contains(short, "s") {
 			return errors.New("conflicting kubectl server")
 		}
 	}
@@ -113,6 +156,27 @@ func kubectl(args []string) error {
 	}
 	argv := []string{"kubectl", "--kubeconfig=" + dir + "/kube/config", "--context=" + args[0], "--cache-dir=" + cache + "/agent-proxy/kube"}
 	return syscall.Exec(path, append(argv, args[1:]...), os.Environ())
+}
+
+// Compare the entire credential-free template before invoking kubectl.
+// This also rejects extra contexts, exec plugins and alternate transports.
+func assignedKubeconfig(dir, name string) bool {
+	data, err := os.ReadFile(dir + "/kube/config")
+	if err != nil {
+		return false
+	}
+	_, rest, ok := strings.Cut(string(data), "    server: https://")
+	if !ok {
+		return false
+	}
+	server, _, _ := strings.Cut(rest, "\n")
+	addr, err := netip.ParseAddrPort(server)
+	if err != nil || addr.Addr().String() != "127.0.0.1" || addr.Port() == 0 {
+		return false
+	}
+	var expected bytes.Buffer
+	c := config.Config{Listen: addr, Kube: &config.Kube{Context: name}}
+	return kube.Write(&expected, c) == nil && bytes.Equal(data, expected.Bytes())
 }
 
 func psql(args []string) (int, error) {

@@ -23,7 +23,7 @@ var stopped = errors.New("daemon unavailable")
 
 func operator() (*os.File, error) {
 	root, err := config.StateDir()
-	if err != nil || !private(root) || !private(root+"/operator") {
+	if err != nil || !trustedParent(root) || !private(root) || !private(root+"/operator") {
 		return nil, invalid
 	}
 	return os.Open(root + "/operator")
@@ -67,8 +67,12 @@ func Start(ctx context.Context) error {
 	_, err = io.ReadFull(r, ready[:])
 	interrupt()
 	if err != nil || ready[0] != 1 || ctx.Err() != nil {
-		cmd.Process.Kill()
+		// Give the daemon a chance to cancel pending credential helpers
+		// and release sockets before enforcing the shutdown bound.
+		cmd.Process.Signal(syscall.SIGTERM)
+		force := time.AfterFunc(8*time.Second, func() { cmd.Process.Kill() })
 		cmd.Wait()
+		force.Stop()
 		return errors.New("startup failed or timed out")
 	}
 	return cmd.Process.Release()
@@ -164,7 +168,16 @@ func Daemon() error {
 	}
 	path := socket(dir)
 	if stat, err := os.Lstat(path); err == nil {
-		if stat.Mode()&os.ModeSocket == 0 || os.Remove(path) != nil {
+		if stat.Mode()&os.ModeSocket == 0 {
+			return invalid
+		}
+		// A lock alone does not establish that an unrelated socket is stale.
+		probe, probeErr := net.DialTimeout("unix", path, time.Second)
+		if probeErr == nil {
+			probe.Close()
+			return invalid
+		}
+		if !errors.Is(probeErr, syscall.ECONNREFUSED) || os.Remove(path) != nil {
 			return invalid
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -188,7 +201,7 @@ func Daemon() error {
 		return invalid
 	}
 	defer log.Close()
-	if info, err := log.Stat(); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if info, err := log.Stat(); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) || info.Sys().(*syscall.Stat_t).Nlink != 1 {
 		return invalid
 	}
 	return gateway.RunReady(ctx, modes, slog.New(slog.NewJSONHandler(log, nil)), func() {

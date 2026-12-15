@@ -6,7 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/tls"
+
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json/v2"
@@ -31,6 +31,11 @@ type manifest struct {
 	Digest                               [32]byte
 }
 
+func trustedParent(root string) bool {
+	info, err := os.Stat(filepath.Dir(root))
+	return err == nil && info.IsDir() && info.Mode().Perm()&0022 == 0 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid())
+}
+
 func private(dir string) bool {
 	info, err := os.Lstat(dir)
 	return err == nil && info.IsDir() && info.Mode().Perm() == 0700 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid())
@@ -43,7 +48,7 @@ func privateFile(path string) bool {
 
 func load(root string) (manifest, error) {
 	var m manifest
-	if !private(root) || !private(root+"/operator") || !privateFile(root+"/operator/state") {
+	if !trustedParent(root) || !private(root) || !private(root+"/operator") || !privateFile(root+"/operator/state") {
 		return m, invalid
 	}
 	b, err := os.ReadFile(root + "/operator/state")
@@ -105,7 +110,7 @@ func Init(ctx context.Context, path string, ring bool, clientKey string) error {
 		if old.ClientKey != m.ClientKey || old.Config != m.Config || old.Directory != m.Directory || old.Digest != m.Digest {
 			return errors.New("existing initialization differs")
 		}
-		return nil
+		return verifyGenerated(ctx, root, b, old.Prefix)
 	}
 	if ring {
 		m.Prefix = "generated." + random()
@@ -115,8 +120,11 @@ func Init(ctx context.Context, path string, ring bool, clientKey string) error {
 	if err != nil {
 		return err
 	}
+	if err := config.CheckProvisioning(modes, clientKey); err != nil {
+		return err
+	}
 	parent := filepath.Dir(root)
-	if os.MkdirAll(parent, 0700) != nil {
+	if os.MkdirAll(parent, 0700) != nil || !trustedParent(root) {
 		return invalid
 	}
 	tmp, err := os.MkdirTemp(parent, ".ap-")
@@ -229,7 +237,7 @@ func Init(ctx context.Context, path string, ring bool, clientKey string) error {
 				}
 				files[op+"client.pem"], files[base+".pem"], files[base+".key"] = cert, cert, key
 			} else {
-				pair, e := tls.LoadX509KeyPair(k.Client, clientKey)
+				pair, e := secrets.Certificate(ctx, k.Client, config.SecretSource{File: clientKey})
 				clientKey = ""
 				if e != nil {
 					return errors.New("supply matching --client-key for explicit kube client pin")
@@ -285,4 +293,30 @@ func Init(ctx context.Context, path string, ring bool, clientKey string) error {
 
 func public(cert *x509.Certificate) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+}
+
+// Repeating init never replaces state. Check only generated credentials,
+// without contacting upstream providers or requesting an installation grant.
+func verifyGenerated(ctx context.Context, root string, policy []byte, prefix string) error {
+	gen := map[string]config.SecretSource{}
+	if _, err := config.ReadManaged(bytes.NewReader(policy), config.Defaults{KeyringPrefix: prefix, Generated: gen}); err != nil {
+		return err
+	}
+	for name, source := range gen {
+		if mode, ok := strings.CutSuffix(name, ".key"); ok {
+			if _, err := secrets.Certificate(ctx, root+"/operator/"+mode+".pem", source); err != nil {
+				return invalid
+			}
+			continue
+		}
+		daemon, err := secrets.Resolve(ctx, source)
+		if err != nil {
+			return invalid
+		}
+		client, err := secrets.Resolve(ctx, config.SecretSource{File: root + "/client/" + name})
+		if err != nil || !bytes.Equal(daemon, client) {
+			return invalid
+		}
+	}
+	return nil
 }

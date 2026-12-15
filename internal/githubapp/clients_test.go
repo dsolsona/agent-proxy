@@ -28,6 +28,9 @@ func clients(t *testing.T, addr, ca, password string) func(bool, string) string 
 	image := os.Getenv("AP_TEST_IMAGE")
 	name := os.Getenv("AP_TEST_CONTAINER")
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	for dst, src := range map[string]string{"github.pem": ca, "github.password": password, "ap": "../../bin/ap"} {
 		data, err := os.ReadFile(src)
 		if err != nil {

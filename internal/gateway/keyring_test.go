@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"context"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -28,7 +29,7 @@ func TestDisposableKeyring(t *testing.T) {
 		}
 	}
 	reject(t.Context())
-	for _, v := range []string{" password \n", "rotated\r\n", strings.Repeat("a", 8000)} {
+	for _, v := range []string{" password \n", "rotated\r\n", "binary\x00value", strings.Repeat("a", 8000)} {
 		store("db.password", v)
 		if b, e := secrets.Resolve(t.Context(), src); e != nil || string(b) != v {
 			t.Fatal("byte preservation", len(b), e)
@@ -73,5 +74,50 @@ func TestDisposableKeyring(t *testing.T) {
 	reject(ctx)
 	if ctx.Err() == nil {
 		t.Fatal("expected stalled lookup")
+	}
+}
+
+func TestManagedKeyring(t *testing.T) {
+	ringtest.Check(t)
+	home := os.Getenv("HOME")
+	run := func(args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(t.Context(), home+"/ap", args...)
+		cmd.Dir = home
+		return cmd
+	}
+	// A repeat must not claim that missing generated daemon secrets are ready.
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+home+"/absent")
+	if run("init", "--keyring").Run() == nil {
+		t.Error("repeat init succeeded without generated secrets")
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: home + "/stalled", Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+home+"/stalled")
+	cmd := run("start")
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	ln.SetDeadline(time.Now().Add(4 * time.Second))
+	c, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err = cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Wait() == nil {
+		t.Fatal("interrupted startup reported success")
+	}
+	c.SetDeadline(time.Now().Add(time.Second))
+	if _, err := io.Copy(io.Discard, c); err != nil {
+		t.Error("secret-tool survived startup cancellation", err)
+	}
+	if _, err := os.Lstat(home + "/config/agent-proxy/operator/control"); !os.IsNotExist(err) {
+		t.Error("startup left control socket")
 	}
 }

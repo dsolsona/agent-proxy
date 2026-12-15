@@ -37,6 +37,7 @@ env -i HOME="$d" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$d/run" XDG_CONFIG_HOME="$d
     ./ap status
     ./ap stop
     trap - EXIT
+    ./gateway.test -test.run "^TestManagedKeyring$" -test.timeout 20s -test.v
     for pkg in database cloud githubapp gateway; do
         "./$pkg.test" -test.run "^TestDisposableKeyring$" -test.timeout 45s -test.v
     done

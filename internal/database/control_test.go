@@ -1,9 +1,12 @@
 package database
 
 import (
+	"bufio"
 	"context"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
@@ -159,5 +162,84 @@ func TestDNSDial(t *testing.T) {
 	c.DialFunc(t.Context(), "tcp", "other.invalid:5432")
 	if queries != 1 || dials != 1 {
 		t.Fatal("unexpected resolution")
+	}
+}
+
+func leaseFixture(t *testing.T) (*Manager, *httptest.Server) {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+	m := &Manager{policy: &config.Postgres{Idle: time.Minute, Resources: map[string]config.Resource{"db": {Port: port, Role: "reader", Database: "app"}}}, log: slog.Default(), control: strings.Repeat("c", 32), active: map[string]*binding{}}
+	srv := httptest.NewUnstartedServer(m)
+	t.Cleanup(srv.Close)
+	m.listen = netip.MustParseAddrPort(srv.Listener.Addr().String())
+	srv.Start()
+	t.Cleanup(m.Close)
+	return m, srv
+}
+func TestDisconnectEndsLease(t *testing.T) {
+	m, srv := leaseFixture(t)
+	call := func(op string) *http.Response {
+		req, err := http.NewRequestWithContext(t.Context(), "POST", srv.URL+"/"+op+"/db", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+m.control)
+		res, err := srv.Client().Do(req)
+		if err != nil || res.StatusCode != 200 {
+			t.Fatal("control", err)
+		}
+		return res
+	}
+	lease := call("lease")
+	defer lease.Body.Close()
+	call("disconnect").Body.Close()
+	call("connect").Body.Close()
+	done := make(chan struct{})
+	go func() { io.Copy(io.Discard, lease.Body); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("control stream outlived disconnected binding")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active["db"] == nil {
+		t.Fatal("replacement listener lost")
+	}
+}
+
+func TestAbandonedLease(t *testing.T) {
+	m, _ := leaseFixture(t)
+	c, e := net.Dial("tcp4", m.listen.String())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(2 * time.Second))
+	io.WriteString(c, "POST /lease/db HTTP/1.1\r\nHost: "+m.listen.String()+"\r\nAuthorization: Bearer "+m.control+"\r\n\r\n")
+	r, e := http.ReadResponse(bufio.NewReader(c), nil)
+	if e != nil || r.StatusCode != 200 {
+		t.Fatal("lease response", e)
+	}
+	// Any further input invalidates the single-request lease.
+	io.WriteString(c, "X")
+	defer func() { c.Close(); r.Body.Close() }()
+	deadline := time.Now().Add(time.Second)
+	for {
+		m.mu.Lock()
+		active := len(m.active) > 0
+		m.mu.Unlock()
+		if !active {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("abandoned lease retained listener")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

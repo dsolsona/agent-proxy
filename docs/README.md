@@ -80,7 +80,11 @@ backend may point to a daemon endpoint.
 Client secrets must use distinct sources from each other and from host keys
 and credentials. Keep public listener certificates and client pins separate
 from all secret files. The checker compares references, including cleaned absolute
-file paths. It cannot detect symlinks or equal values behind different sources.
+file paths. The offline checker cannot detect aliases on disk.
+Before copying client credentials, init additionally checks existing file
+identities, including the explicit kube client key. Keep the source tree
+trusted and stable during setup. Independent copies of the same secret
+cannot be detected.
 
 ## Resolve host secrets
 
@@ -172,7 +176,9 @@ upstream response. Protect stderr logs, which may contain requested hostnames.
 
 Every secret in the table accepts `keyring` in v2 and later. Install
 libsecret-tools and run the operator and daemon in the same dedicated
-D-Bus session with an unlocked Secret Service collection. A headless
+D-Bus session with an unlocked Secret Service collection. Export that
+session's DBUS_SESSION_BUS_ADDRESS explicitly. Keyring helpers fail closed
+without it, including with older policies. A headless
 service needs its own session bus and noninteractive unlock arrangement.
 Do not borrow another user's session. Lookup failures have no fallback.
 
@@ -192,8 +198,10 @@ secret-tool store --label=staging service agent-proxy account staging < .local/i
 
 Start with [minimal.yaml](../examples/minimal.yaml) and remove unused
 sections. Keep v1 or v2 to retain the original required fields. V3 defaults
-worker to local and uses the table's loopback ports and peer. Explicit
-listen and peer still work. HTTP defaults to ports 80 and 443. Always
+worker to local and uses the table's loopback ports and peer. Use decimal
+ports and IDs without leading zeros, literal true or false for always,
+and quoted strings for numeric identifiers such as keyring accounts.
+Explicit listen and peer still work. HTTP defaults to ports 80 and 443. Always
 specify a mode and review the policy. Keep explicit GitHub grants and
 a dedicated Kubernetes token, server, cluster CA, context and upstream RBAC.
 No personal kubeconfig is imported.
@@ -209,7 +217,8 @@ Replace postgres.resources with postgres.connections. Split server into
 host and optional upstream port (default 5432), rename role to user and
 secret to password. Move any fixed listener port to local_port. Remove
 first and last. Unassigned ports use 15432–16431 in name order, skipping
-fixed database ports and the control port. Review assignments after edits.
+fixed database ports, configured listeners and literal upstream endpoints
+on the same address. Review assignments after edits.
 A custom ca replaces system roots. TLS always verifies the configured
 hostname or IPv4 address. DNS uses absolute IPv4 queries per session,
 permits private networks, rejects mixed unsafe answers and loopback, and
@@ -229,10 +238,13 @@ bin/ap stop
 
 State lives under `$XDG_CONFIG_HOME/agent-proxy` (default
 `~/.config/agent-proxy`). Keep operator/ and the original policy private.
+Use an operator-owned config directory without group or other write access.
 Only provision client/ to the intended client. The original working directory
 is recorded for relative paths. One daemon holds a lock on operator/.
 Control uses a private Unix socket with Linux peer UID checks in both
-directions. Start waits up to 45 seconds for readiness. Stop waits for
+directions. Any process with the operator UID is trusted. Use a separate
+account for untrusted clients. Start waits up to 45 seconds for readiness
+and allows up to eight additional seconds for cancellation cleanup. Stop waits for
 the daemon to release its lock. No PID file or system trust edit is needed.
 See operator/audit.log for decisions. Managed startup errors are generic.
 
@@ -247,7 +259,11 @@ Add `--keyring` to init to store generated daemon secrets in Secret Service
 under random accounts. The client still needs its local copies. Use
 `ap start` for that storage option. Foreground serve uses file defaults
 or explicit YAML sources. Repeat the same init command to keep existing
-material. Changes to policy bytes, location or storage mode fail closed.
+material. Repeats check local state permissions, generated daemon key pairs
+and generated password/token copies. They do not refresh explicit overrides.
+If rollback loses access to Secret Service, remove orphaned generated
+accounts from the dedicated collection manually. Changes to policy bytes,
+location or storage mode fail closed.
 Stop and move the private state tree to a protected backup before a fresh
 init for edits or renewal. Reprovision clients and retire old keyring
 items separately. Never place operator state in a client checkout.
@@ -256,7 +272,12 @@ items separately. Never place operator state in a client checkout.
 
 Place the assigned client directory at `~/.config/agent-proxy/client`
 (or under XDG_CONFIG_HOME) on the isolated client. Alternatively point
-AP_CLIENT_DIR at its absolute path. Use a private, writable cache directory.
+AP_CLIENT_DIR at its absolute path. Preserve directory mode 0700 and file
+mode 0600 and set ownership to the client account. Use a private, writable
+cache directory. Keep the generated kubeconfig unchanged. The wrapper checks
+the complete loopback template and rejects connection overrides, including
+conflicting flags after a literal double dash. Separate short options from
+their values if kubectl would interpret a bundled option as a server override.
 Keep each trust boundary on a separate account or in an isolated guest.
 Do not hand out operator/ or the original YAML.
 
@@ -276,3 +297,8 @@ The original complete environment settings still work. The control commands
 manage persistent listeners. See [PostgreSQL](postgresql.md) for temporary
 access. Kubernetes requires the exact assigned context. Its kubeconfig
 references separate local files. Do not add a personal context.
+
+These wrappers configure stock tools. They cannot confine arbitrary commands,
+plugins, repository settings, SQL meta-commands or subprocesses. Restrict
+egress and filesystem access separately. Use a dedicated account and keep
+the operator environment and credentials out of client sessions.

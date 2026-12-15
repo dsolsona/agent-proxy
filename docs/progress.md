@@ -658,3 +658,80 @@ compatibility, other Secret Service implementations and real provider
 grants remain unverified. Policy changes and certificate renewal require
 fresh setup. Next offline review command is
 `bin/ap config show --effective -config examples/minimal.yaml`.
+
+## PR #4 defensive review
+
+Reviewed the full 91b8a89..32e9103 diff against the worker task, contributor
+instructions, PR description, operator and development docs, examples,
+CLI and agent skill. Baseline `make check` passed. Ran the pinned Go
+guidelines CLI before edits. Kept the approved worker profile byte-for-byte
+at 32e9103, including Tern and GitHub auth, and retained the warning that
+future workers receive the full GitHub CLI token when available.
+
+Reproduced and corrected the following issues with disposable fixtures.
+
+- V3 accepted coerced strings, octal numbers and noncanonical booleans.
+  It also failed on automatic data ports overlapping reserved endpoints
+  and required HOME for a fully supplied HTTP policy. Strict scalar checks
+  apply only to v3. The v1/v2 example checks still pass.
+- Provisioning could copy a host credential through symlinks, hard links or
+  an explicit kube client key reused as an App key. Init now checks existing
+  file identities separately from offline validation. Managed state rejects
+  writable config parents and linked audit logs. Repeat init checks generated
+  daemon credentials, including when Secret Service is unavailable.
+- Startup could unlink a live socket. Interruption during a stalled lookup
+  left a helper and a control socket behind. Regressions cover both cases,
+  including EOF from the helper and exactly one success in five simultaneous
+  starts. A separate guest check exposed a disposable socket alias to UID
+  65530 using setpriv. It connected but received no stop acknowledgement.
+  The owner then ran status and stop successfully.
+- Stock kubectl accepted normalized underscore flags and a bundled server
+  shorthand in a loopback probe. The wrapper checks the assigned template,
+  client file ownership and permissions and rejects conflicting arguments.
+  Tests retain attached namespace/output values and exercise psql streams,
+  signal forwarding, exit status and overlapping users.
+- Disconnect and an extra byte on the control stream could leave leases
+  open. Each lease now tracks its socket until EOF, unexpected input,
+  disconnect or shutdown. Tests cover replacement and manual listeners.
+  An in-memory pgx SSL handshake checked one pinned dial, DNS SNI and
+  rejection of a wrong hostname with a private test CA.
+
+Focused verification passed with
+`go test -race -timeout 45s -count=3 -run 'TestManaged$|TestDisconnectEndsLease|TestAbandonedLease|TestPinnedTLS' ./cmd/ap ./internal/database`.
+`bin/ap --help` and `bin/ap config show --effective -config examples/minimal.yaml`
+worked with the latter using an empty environment except for nonexistent
+HOME and bus paths. The display redacted credentials. The fixture refused
+`DBUS_SESSION_BUS_ADDRESS=synthetic bash integration/keyring.sh` as expected.
+
+Final sequential verification on the reviewed code, with umask 022 and
+synthetic identities, returned exit zero for each command in order.
+
+1. `make check` built both binaries, ran offline race tests, formatting,
+   vet and validated all eight examples.
+2. `go test -race -count=1 -timeout 45s ./...` passed uncached.
+3. `make test-keyring` passed with private D-Bus and GNOME Keyring.
+   Checked embedded NUL, CRLF, 8000 bytes, PEM, rotation at the tested
+   consumer boundaries, locked/missing/unavailable service and cancellation.
+4. `make test-github` passed with isolated Git 2.43.0 and gh 2.45.0.
+5. `make test-cloud` passed against local fake APIs with stock gcloud.
+6. `make test-kube` passed against kind, including managed pod listing.
+7. `make test-postgres` returned reader|t in legacy and managed sessions.
+8. `make test-mcp` passed SDK listing, calls and denials. Pydantic warned
+   about an unresolved lifespan annotation. Both servers shut down.
+
+`git diff --check`, `git diff --cached 91b8a89 --check` and
+`git diff --exit-code 32e9103 -- .microvm.d/config.toml` passed.
+Removed the three guest fixture images and empty kind network. No containers,
+volumes, images, managed processes, helpers or fixture keyring directories
+remained. Build caches may persist. No personal keyring or provider login
+was used for testing. Publication is limited to the existing PR branch.
+
+Keyring operations now require an explicit DBUS_SESSION_BUS_ADDRESS even
+for legacy policies. Supply a dedicated unlocked session. The installed
+secret-tool store size limit still applies. File identity checks assume
+stable, trusted paths during init and cannot detect equal copies in
+independent sources. Same-UID processes remain trusted. Stock tools can
+run plugins and subprocesses, so enforce account and egress isolation
+separately. No live grants, external DNS, public database trust chain or
+other Secret Service implementations were tested. Next offline check is
+`make check`.

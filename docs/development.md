@@ -90,6 +90,8 @@ See [network boundaries](README.md#decide-where-to-run-it).
 
 Run `make test-keyring` outside any desktop session in a disposable Linux
 guest with dbus, libglib2.0-bin, libsecret-tools and gnome-keyring. It
-compiles a separate test binary and creates a private bus and temporary
-home. The six-mode fixture still uses synthetic GitHub grants and an absent
-cloud token. No provider accounts are needed.
+compiles four tagged test binaries and creates a private bus and temporary
+home. The six-mode fixture uses synthetic GitHub grants and an absent
+cloud token. Separate tests rotate the App key, cloud token and database
+password. A stalled private bus exercises cancellation during managed
+startup. No provider accounts are needed.

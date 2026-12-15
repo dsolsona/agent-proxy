@@ -97,9 +97,27 @@ cloud:
 		t.Fatal(e)
 	}
 	stale.SetUnlinkOnClose(false)
-	stale.Close()
-	run(true, "start")
 	defer func() { cmd := exec.Command(d+"/ap", "stop"); cmd.Env = []string{"XDG_CONFIG_HOME=" + d}; cmd.Run() }()
+	run(false, "start")
+	stale.Close()
+	// All contenders use the same private state and inherited lock.
+	starts := make(chan bool, 5)
+	for range cap(starts) {
+		go func() {
+			cmd := exec.CommandContext(t.Context(), d+"/ap", "start")
+			cmd.Env = []string{"XDG_CONFIG_HOME=" + d}
+			starts <- cmd.Run() == nil
+		}()
+	}
+	succeeded := 0
+	for range cap(starts) {
+		if <-starts {
+			succeeded++
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("successful concurrent starts: %d", succeeded)
+	}
 	run(false, "start")
 	run(true, "status")
 	run(true, "stop")
@@ -192,12 +210,30 @@ test -n "$CLOUDSDK_PROXY_PASSWORD" && test -f "$CLOUDSDK_CORE_CUSTOM_CA_CERTS_FI
 	}
 	run("start")
 	defer run("stop")
-	run("kubectl", "staging", "get", "pods")
+	run("kubectl", "staging", "get", "pods", "-nstaging", "-ojson")
 	run("gcloud", "version")
 	for _, args := range [][]string{{"kubectl", "other", "get", "pods"}, {"kubectl", "staging", "get", "pods", "--kubeconfig=other"}, {"psql", "unknown"}, {"psql", "staging", "-h", "other"}, {"psql", "staging", "--dbname=other"}} {
 		if cmd(args...).Run() == nil {
 			t.Fatal(args)
 		}
+	}
+	for _, flags := range [][]string{{"-Ashttps://other.invalid"}, {"--client_key=other"}, {"--insecure_skip_tls_verify"}, {"--username=other"}, {"-n", "--", "--server=https://other.invalid"}} {
+		if cmd(append([]string{"kubectl", "staging", "get", "pods"}, flags...)...).Run() == nil {
+			t.Error("accepted kubectl override", flags)
+		}
+	}
+	clientDir := d + "/.config/agent-proxy/client/"
+	if e := os.Chmod(clientDir+"cloud.password", 0644); e != nil {
+		t.Fatal(e)
+	}
+	if cmd("gcloud", "version").Run() == nil {
+		t.Error("accepted public local password")
+	}
+	if e := os.WriteFile(clientDir+"kube/config", []byte("current-context: other"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if cmd("kubectl", "staging", "get", "pods").Run() == nil {
+		t.Error("accepted unrelated kubeconfig")
 	}
 	launch := func() func() {
 		c := cmd("psql", "staging")

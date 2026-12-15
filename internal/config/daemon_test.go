@@ -213,3 +213,48 @@ postgres:
 		t.Fatal("allocation or upstream settings")
 	}
 }
+
+func TestStrictV3Scalars(t *testing.T) {
+	b, err := os.ReadFile("../../examples/minimal.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range [][2]string{
+		{"user: reader", "user: true"},
+		{"database: app", "database: 42"},
+		{"account: db", "account: false"},
+		{"host: db.example.org", "host: db.example.org\n      always: yes"},
+		{"app_id: 123456", "app_id: 0123"},
+		{"mode: allowlist", "mode: allowlist\n  ports: [010]"},
+	} {
+		t.Run(tc[1], func(t *testing.T) { reject(t, strings.Replace(string(b), tc[0], tc[1], 1)) })
+	}
+}
+
+func TestAutomaticPortsAvoidExplicitEndpoints(t *testing.T) {
+	doc := `version: 3
+http: {mode: allow_all, listen: 127.0.0.1:15432}
+postgres:
+  connections:
+    db: {host: 127.0.0.1, port: 15433, user: reader, database: app, password: {env: TEST_DB}}
+`
+	modes, err := ReadDaemon(strings.NewReader(doc))
+	if err != nil || modes[1].Postgres.Resources["db"].Port != 15434 {
+		t.Fatal("automatic port collision", err)
+	}
+	reject(t, strings.Replace(doc, "port: 15433", "port: 15433, local_port: 15432", 1))
+}
+
+func TestV3UnmanagedWithoutHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	for _, doc := range []string{
+		"http: {mode: allow_all}",
+		"mcp: {token: {env: LOCAL}, servers: {docs: {address: '127.0.0.1:8101', tools: [lookup]}}}",
+	} {
+		if _, err := ReadDaemon(strings.NewReader("version: 3\n" + doc)); err != nil {
+			t.Error(err)
+		}
+	}
+	reject(t, "version: 3\ncloud: {token: {env: TOKEN}}")
+}
