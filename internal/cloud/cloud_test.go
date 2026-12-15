@@ -145,3 +145,27 @@ func TestRefresh(t *testing.T) {
 		}
 	}
 }
+
+func TestWrongUpstreamIdentity(t *testing.T) {
+	// Trust this issuer but require the actual service name, absent from the test certificate.
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("authenticated request reached the wrong origin")
+	}))
+	defer upstream.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(upstream.Certificate())
+	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "tcp", upstream.Listener.Addr().String())
+	}}
+	defer tr.CloseIdleConnections()
+	file := t.TempDir() + "/token"
+	if err := os.WriteFile(file, []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	g := gateway{credentials: config.Cloud{Token: file}, transport: tr, log: slog.Default()}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Host = services[0]
+	if status := g.forward(t.Context(), io.Discard, req, req.Host); status != 502 {
+		t.Fatal(status)
+	}
+}

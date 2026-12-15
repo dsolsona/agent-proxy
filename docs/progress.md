@@ -48,6 +48,15 @@ tests cover pagination both ways, duplicate JSON keys, missing credentials,
 repeated cursors, removed tools and denied methods. The SDK emitted a Pydantic
 lifespan warning without failing. Stateless JSON subset only.
 
+## Final worker verification
+
+The complete sequence below passed again after adding a trusted-issuer,
+wrong-hostname cloud TLS test. An uncached
+`go test -race -count=1 -timeout 45s ./...` also passed including ordinary
+HTTP forwarding, CONNECT relay and denial tests. No worker public curl smoke.
+`docker ps -a`, `kind get clusters` and `ps -C agent-proxy` showed no remaining
+containers, clusters or gateway processes. Docker build caches remain local.
+
 ## Next action
 
 Repeat the standalone acceptance suite from the repository root with guest Docker
