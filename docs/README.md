@@ -166,3 +166,23 @@ local secrets between clients. Keep private files out of Git. Ignoring
 
 An allow event records a policy decision. It does not guarantee a successful
 upstream response. Protect stderr logs, which may contain requested hostnames.
+
+## Linux Secret Service
+
+Every secret in the table accepts `keyring` in v2 and later. Install
+libsecret-tools and run the operator and daemon in the same dedicated
+D-Bus session with an unlocked Secret Service collection. A headless
+service needs its own session bus and noninteractive unlock arrangement.
+Do not borrow another user's session. Lookup failures have no fallback.
+
+Provision from a protected regular file via stdin. Keep values out of
+shell history, command arguments and terminal output. Check the result
+before use. Some secret-tool versions silently store only the first
+8192 bytes even when store exits successfully. Use a file source for
+larger values. Choose unique service/account pairs.
+
+```bash
+set -o pipefail
+secret-tool store --label=staging service agent-proxy account staging < .local/input &&
+  secret-tool lookup service agent-proxy account staging | cmp -s .local/input -
+```

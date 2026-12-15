@@ -25,6 +25,7 @@ Run the local release checks sequentially in a disposable guest.
 ```sh
 make check
 go test -race -count=1 -timeout 45s ./...
+make test-keyring
 make test-github
 make test-cloud
 make test-kube
@@ -85,3 +86,9 @@ Pass the task as an argument so SSH retains interactive stdin.
 
 Running the development profile does not route guest egress through agent-proxy.
 See [network boundaries](README.md#decide-where-to-run-it).
+
+Run `make test-keyring` outside any desktop session in a disposable Linux
+guest with dbus, libglib2.0-bin, libsecret-tools and gnome-keyring. It
+compiles a separate test binary and creates a private bus and temporary
+home. The six-mode fixture still uses synthetic GitHub grants and an absent
+cloud token. No provider accounts are needed.

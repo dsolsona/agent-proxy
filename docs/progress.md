@@ -568,3 +568,17 @@ examples. Start with the [new assignment](../.microvm.d/task.md) and test
 the existing keyring integration against a disposable Secret Service.
 The new CLI and defaults remain planned. The profile enables Tern and
 login transfer, so keep tests isolated from worker credentials.
+
+## Linux keyring on codex/ap-ux
+
+Baseline fc75e5d follows merge 91b8a89. Baseline and updated make check,
+git diff --check and make test-keyring passed. Ran the pinned Go guidelines
+CLI. Installed guest libsecret-tools, GNOME Keyring, dbus and GLib tools,
+retaining the guest procps configuration. Existing consumers share Resolve.
+The opt-in six-handler test substitutes keyring mappings throughout,
+uses real TLS and App PEM, rotates the kube token and startup MCP secret,
+and tests missing, locked, disconnected and stalled lookups. PostgreSQL
+password bytes were checked at the resolver, not against a live database.
+secret-tool 0.21.4 truncated a 65536-byte store to 8192 with exit zero.
+8000 bytes and trailing whitespace round-tripped. Next run make check
+with minimal configuration examples. No live providers tested.

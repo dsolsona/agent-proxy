@@ -220,7 +220,9 @@ func (l readyLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func TestAllListeners(t *testing.T) {
+func TestAllListeners(t *testing.T) { allListeners(t, nil, nil) }
+
+func allListeners(t *testing.T, prepare func(string) string, rotate func()) {
 	dir := t.TempDir()
 	issue := func(name, usage, san string) {
 		t.Helper()
@@ -324,6 +326,9 @@ github:
   repositories: [demo/project]
   permissions: {contents: read}
 `, ports[0].Listen, ports[1].Listen, ports[2].Listen, cluster.Listener.Addr(), ports[3].Listen, ports[6].Listen.Port(), ports[4].Listen, ports[5].Listen)
+	if prepare != nil {
+		yaml = prepare(yaml)
+	}
 	modes, err := config.ReadDaemon(strings.NewReader(yaml))
 	if err != nil {
 		t.Fatal(err)
@@ -339,6 +344,9 @@ github:
 	case <-ready:
 	case err := <-done:
 		t.Fatal("startup", err)
+	}
+	if rotate != nil {
+		rotate()
 	}
 	request := func(i int, host, password string, want int) net.Conn {
 		t.Helper()

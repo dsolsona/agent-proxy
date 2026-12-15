@@ -39,3 +39,7 @@ test-mcp: build
 .PHONY: test-github
 test-github: build
 	bash integration/github/run.sh
+
+.PHONY: test-keyring
+test-keyring:
+	bash integration/keyring.sh
