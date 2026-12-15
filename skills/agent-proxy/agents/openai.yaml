@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agent Proxy"
+  short_description: "Use configured agent-proxy gateways safely"
+  default_prompt: "Use $agent-proxy to run this task through the assigned gateway."
