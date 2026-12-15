@@ -250,3 +250,28 @@ material. Changes to policy bytes, location or storage mode fail closed.
 Stop and move the private state tree to a protected backup before a fresh
 init for edits or renewal. Reprovision clients and retire old keyring
 items separately. Never place operator state in a client checkout.
+
+## Use provisioned clients
+
+Place the assigned client directory at `~/.config/agent-proxy/client`
+(or under XDG_CONFIG_HOME) on the isolated client. Alternatively point
+AP_CLIENT_DIR at its absolute path. Use a private, writable cache directory.
+Keep each trust boundary on a separate account or in an isolated guest.
+Do not hand out operator/ or the original YAML.
+
+```sh
+ap connections
+ap psql staging -Atc 'select current_user'
+ap kubectl staging get pods
+ap gcloud compute instances list --project=assigned-project
+ap git status
+ap gh issue list -R demo/project
+```
+
+Install the corresponding stock executables on PATH. Provisioned commands
+filter inherited environment variables. Unset legacy AP_CONTROL/AP_TOKEN
+and AP_PROXY/AP_CONFIG/AP_CA/AP_CLOUD_PASSWORD to use automatic discovery.
+The original complete environment settings still work. The control commands
+manage persistent listeners. See [PostgreSQL](postgresql.md) for temporary
+access. Kubernetes requires the exact assigned context. Its kubeconfig
+references separate local files. Do not add a personal context.

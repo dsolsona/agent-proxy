@@ -25,7 +25,7 @@ func clients(t *testing.T, addr, ca, password string) func(bool, string) string 
 	image := os.Getenv("AP_TEST_IMAGE")
 	name := os.Getenv("AP_TEST_CONTAINER")
 	dir := t.TempDir()
-	for dst, src := range map[string]string{"ca": ca, "password": password, "ap": "../../bin/ap"} {
+	for dst, src := range map[string]string{"github.pem": ca, "github.password": password, "ap": "../../bin/ap"} {
 		data, err := os.ReadFile(src)
 		if err != nil {
 			t.Fatal(err)
@@ -33,6 +33,9 @@ func clients(t *testing.T, addr, ca, password string) func(bool, string) string 
 		if err = os.WriteFile(filepath.Join(dir, dst), data, 0700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(dir+"/github.addr", []byte("127.0.0.1:3134"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	ln, err := net.Listen("unix", dir+"/socket")
 	if err != nil {
@@ -71,10 +74,7 @@ func clients(t *testing.T, addr, ca, password string) func(bool, string) string 
 	docker(true, "run", "-d", "--rm", "--name", name, "--network", "none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "-v", dir+":/client:ro", "--tmpfs", "/tmp:mode=1777,exec", "-w", "/tmp",
 		"-e", "HOME=/tmp",
 		"-e", "PATH=/client:/usr/bin:/bin",
-		"-e", "AP_CONFIG=/tmp/gh",
-		"-e", "AP_CA=/client/ca",
-		"-e", "AP_CLOUD_PASSWORD=/client/password",
-		"-e", "AP_PROXY=http://127.0.0.1:3134",
+		"-e", "AP_CLIENT_DIR=/client",
 		"-e", "NO_PROXY=*",
 		"-e", "GIT_AUTHOR_NAME=Fixture",
 		"-e", "GIT_AUTHOR_EMAIL=test@example.invalid",

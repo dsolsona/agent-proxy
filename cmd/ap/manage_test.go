@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"net"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestManaged(t *testing.T) {
@@ -105,4 +107,133 @@ cloud:
 	}
 	run(false, "init")
 	run(false, "start")
+}
+
+func TestProvisionedClients(t *testing.T) {
+	d := t.TempDir()
+	if b, e := exec.CommandContext(t.Context(), "go", "build", "-o", d+"/ap", ".").CombinedOutput(); e != nil {
+		t.Fatal(e, string(b))
+	}
+	var listeners []net.Listener
+	for range 6 {
+		l, e := net.Listen("tcp4", "127.0.0.1:0")
+		if e != nil {
+			t.Fatal(e)
+		}
+		listeners = append(listeners, l)
+	}
+	addr := func(i int) string { return listeners[i].Addr().String() }
+	policy := `version: 3
+postgres:
+  listen: ` + addr(0) + `
+  connections:
+    staging: {host: db.example.org, user: reader, database: app, password: {env: NEVER}, local_port: ` + strings.Split(addr(1), ":")[1] + `}
+kube:
+  listen: ` + addr(2) + `
+  context: staging
+  ca: ca.pem
+  server: ` + addr(3) + `
+  token: {env: NEVER}
+cloud:
+  listen: ` + addr(4) + `
+  token: {env: NEVER}
+`
+	write := func(name, data string) {
+		if e := os.WriteFile(d+"/"+name, []byte(data), 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	write("config.yaml", policy)
+	write("psql", `#!/bin/sh
+test -z "$PGPASSWORD$PGOPTIONS$UPSTREAM" && test "$PGHOST" = 127.0.0.1 && test "$PGUSER:$PGDATABASE" = reader:app &&
+grep -q "^127.0.0.1:$PGPORT:app:reader:" "$PGPASSFILE" || exit 2
+echo ready
+read line
+echo "$line"
+exit 37
+`)
+	write("kubectl", `#!/bin/sh
+test "$KUBECONFIG" = "$HOME/.config/agent-proxy/client/kube/config" && test "$4 $5" = "get pods" && test -f "$KUBECONFIG"
+`)
+	write("gcloud", `#!/bin/sh
+test -n "$CLOUDSDK_PROXY_PASSWORD" && test -f "$CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE" && test "$CLOUDSDK_AUTH_DISABLE_CREDENTIALS" = true
+`)
+	cmd := func(args ...string) *exec.Cmd {
+		c := exec.CommandContext(t.Context(), d+"/ap", args...)
+		c.Env = []string{"HOME=" + d, "PATH=" + d + ":/usr/bin:/bin", "KUBECONFIG=/invalid", "PGPASSWORD=unused", "PGOPTIONS=bad", "UPSTREAM=sentinel"}
+		c.Dir = d
+		return c
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		b, e := cmd(args...).CombinedOutput()
+		if e != nil {
+			t.Fatal(args, e, string(b))
+		}
+		return string(b)
+	}
+	run("init")
+	cert, e := os.ReadFile(d + "/.config/agent-proxy/client/kube/staging-gateway.pem")
+	if e != nil {
+		t.Fatal(e)
+	}
+	write("ca.pem", string(cert))
+	for _, l := range listeners {
+		l.Close()
+	}
+	run("start")
+	defer run("stop")
+	run("kubectl", "staging", "get", "pods")
+	run("gcloud", "version")
+	for _, args := range [][]string{{"kubectl", "other", "get", "pods"}, {"kubectl", "staging", "get", "pods", "--kubeconfig=other"}, {"psql", "unknown"}, {"psql", "staging", "-h", "other"}, {"psql", "staging", "--dbname=other"}} {
+		if cmd(args...).Run() == nil {
+			t.Fatal(args)
+		}
+	}
+	launch := func() func() {
+		c := cmd("psql", "staging")
+		input, e := c.StdinPipe()
+		if e != nil {
+			t.Fatal(e)
+		}
+		out, e := c.StdoutPipe()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = c.Start(); e != nil {
+			t.Fatal(e)
+		}
+		r := bufio.NewReader(out)
+		if line, _ := r.ReadString('\n'); line != "ready\n" {
+			t.Fatal("psql setup")
+		}
+		return func() {
+			input.Write([]byte("sent\n"))
+			input.Close()
+			if line, _ := r.ReadString('\n'); line != "sent\n" {
+				t.Fatal("streams")
+			}
+			if c.Wait() == nil || c.ProcessState.ExitCode() != 37 {
+				t.Fatal("exit status")
+			}
+		}
+	}
+	one, two := launch(), launch()
+	one()
+	if run("connections") == "" {
+		t.Fatal("removed concurrent listener")
+	}
+	two()
+	deadline := time.Now().Add(2 * time.Second)
+	for run("connections") != "" {
+		if time.Now().After(deadline) {
+			t.Fatal("leaked listener")
+		}
+	}
+	run("connect", "staging")
+	launch()()
+	if run("connections") == "" {
+		t.Fatal("removed existing listener")
+	}
+	run("disconnect", "staging")
 }

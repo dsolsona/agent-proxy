@@ -16,6 +16,25 @@ import (
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "connect", "connections", "disconnect", "psql", "git", "gh", "gcloud":
+			if err := provision(os.Args[1]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+		}
+		switch os.Args[1] {
+		case "psql":
+			code, err := psql(os.Args[2:])
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		case "kubectl":
+			if err := kubectl(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
 		case "init", "start", "stop", "status", "_daemon":
 			if err := manage(os.Args[1:]); err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -51,6 +70,14 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
+	}
+	if os.Args[1] == "gcloud" {
+		for _, entry := range os.Environ() {
+			name, _, _ := strings.Cut(entry, "=")
+			if strings.HasPrefix(name, "CLOUDSDK_") || strings.HasPrefix(name, "GOOGLE_") || name == "ALL_PROXY" || name == "all_proxy" {
+				os.Unsetenv(name)
+			}
+		}
 	}
 	settings := map[string]string{
 		"CLOUDSDK_CONFIG":                                 os.Getenv("AP_CONFIG"),

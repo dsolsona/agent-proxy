@@ -86,3 +86,18 @@ encodings are supported.
   Disconnect closes active sessions. Confirm ownership before closing a
   shared listener. There is no query cancellation channel. Configure server
   statement timeouts because a query can continue after the socket closes.
+
+## Temporary access
+
+After provisioning, run `ap psql staging` interactively or supply input
+and formatting flags such as `-Atc 'select current_user'`, `-f` or `-v`.
+The wrapper disables startup files and password prompts, filters PG settings
+and supplies a scoped local password file through an unlinked descriptor.
+Connection overrides and positional database names are unsupported.
+For legacy control settings also set AP_DB_PASSWORD to the local password
+file path. Never use the upstream database password.
+
+Each invocation holds a control connection until psql exits. The gateway
+releases a temporary listener after the final holder and database session
+leave. Explicit connect, pre-existing and always-on listeners retain their
+normal lifecycle. Explicit disconnect still terminates all sessions.

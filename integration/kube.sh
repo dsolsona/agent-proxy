@@ -37,6 +37,11 @@ probe(){ curl -qsS --noproxy '*' --max-time 5 --cacert "$d/staging-gateway.pem" 
 if probe 2>"$d/anonymous" || probe --cert "$d/other.pem" --key "$d/other.key" 2>"$d/other"; then exit 1; fi
 probe --fail --cert "$d/staging.pem" --key "$d/staging.key"
 client(){ kubectl --kubeconfig "$d/client" --cache-dir "$d/cache" "$@"; }
+export XDG_CONFIG_HOME="$d/xdg"
+bin/ap init -config "$d/config" --client-key "$d/staging.key"
+bin/ap kubectl staging get pods -n kube-system
+if bin/ap kubectl staging get secrets 2>"$d/denied"; then exit 1; fi
+grep -q 'system:serviceaccount:default:reader' "$d/denied"
 client api-resources > "$d/resources"
 grep -q pods "$d/resources"
 client -n kube-system get pods

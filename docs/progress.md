@@ -602,3 +602,13 @@ generated cloud and MCP credentials. State moved to the user config
 directory to avoid trusting the current checkout for client settings.
 Policy edits require fresh setup. No real provider or system trust changes.
 Next exercise concurrent psql ownership and provisioned kubectl.
+
+## Provisioned clients and PostgreSQL ownership
+
+make check and git diff --check passed. After tightening child environment
+and psql options, go test -race -count=1 ./cmd/ap passed. Subprocess tests
+with synthetic client executables verify streams, exit 37, concurrent
+invocations and preservation of a manually opened listener. Adapted stock
+client fixtures for provisioned settings. Compatibility still needs the
+sequential integration run. Next run make check and the release sequence
+in docs/development.md.

@@ -35,8 +35,10 @@ type Manager struct {
 }
 type binding struct {
 	net.Listener
-	sessions map[net.Conn]context.CancelFunc
-	idle     *time.Timer
+	sessions  map[net.Conn]context.CancelFunc
+	idle      *time.Timer
+	leases    int
+	temporary bool
 }
 
 func read(ctx context.Context, source config.SecretSource) string {
@@ -115,12 +117,19 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch op {
+	case "lease":
+		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+			w.WriteHeader(400)
+			return
+		}
+		m.lease(w, r, name)
 	case "connect":
 		b := m.open(name)
 		if b == nil {
 			w.WriteHeader(503)
 			return
 		}
+		b.temporary = false
 		fmt.Fprintln(w, b.Addr().(*net.TCPAddr).Port)
 	case "disconnect":
 		if m.active[name] == nil {
@@ -157,14 +166,18 @@ func (m *Manager) open(name string) *binding {
 }
 
 func (m *Manager) schedule(name string, b *binding) {
-	if m.policy.Resources[name].Always || len(b.sessions) > 0 {
+	if m.policy.Resources[name].Always || len(b.sessions) > 0 || b.leases > 0 {
+		return
+	}
+	if b.temporary {
+		m.drop(name)
 		return
 	}
 	var timer *time.Timer
 	timer = time.AfterFunc(m.policy.Idle, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if m.active[name] == b && b.idle == timer && len(b.sessions) == 0 {
+		if m.active[name] == b && b.idle == timer && len(b.sessions) == 0 && b.leases == 0 {
 			m.drop(name)
 		}
 	})
@@ -237,4 +250,44 @@ func (m *Manager) Close() {
 	}
 	m.mu.Unlock()
 	m.wg.Wait()
+}
+
+// lease runs with mu held on entry and return. The open HTTP response
+// owns one reference. Closing it releases only this invocation's hold.
+func (m *Manager) lease(w http.ResponseWriter, r *http.Request, name string) {
+	existing := m.active[name] != nil
+	b := m.open(name)
+	if b == nil || b.leases >= 64 {
+		w.WriteHeader(503)
+		return
+	}
+	policy := m.policy.Resources[name]
+	if !existing && !policy.Always {
+		b.temporary = true
+	}
+	if b.idle != nil {
+		b.idle.Stop()
+		b.idle = nil
+	}
+	b.leases++
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		b.leases--
+		if m.active[name] == b {
+			m.schedule(name, b)
+		}
+	}()
+	rc := http.NewResponseController(w)
+	if rc.SetReadDeadline(time.Time{}) != nil {
+		w.WriteHeader(503)
+		return
+	}
+	w.Header().Set("Ap-Port", strconv.Itoa(int(policy.Port)))
+	w.Header().Set("Ap-Database", policy.Database)
+	w.Header().Set("Ap-User", policy.Role)
+	w.WriteHeader(200)
+	if rc.Flush() == nil {
+		<-r.Context().Done()
+	}
 }

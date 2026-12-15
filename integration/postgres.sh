@@ -30,6 +30,14 @@ DB_PASSWORD="$(cat "$d/later")" bin/agent-proxy serve -config "$d/config" 2>"$d/
 pid=$!
 sleep .3
 kill -0 "$pid"
+(
+  export XDG_CONFIG_HOME="$d/xdg"
+  unset AP_CONTROL AP_TOKEN
+  bin/ap init -config "$d/config"
+  if bin/ap psql staging -Atc 'select 1' >"$d/err" 2>&1; then exit 1; fi
+  for i in {1..30}; do [[ -z $(bin/ap connections) ]] && break; sleep .1; done
+  [[ -z $(bin/ap connections) ]]
+)
 port=$(bin/ap connect staging)
 [[ $(bin/ap connect staging) == "$port" ]]
 bin/ap connections | grep -Fx "staging 127.0.0.1:$port"
@@ -39,6 +47,12 @@ query(){ psql -XAtw -v ON_ERROR_STOP=1 -c "$1"; }
 deny(){ if "$@" >"$d/err" 2>&1; then exit 1; fi; }
 deny query 'select 1'
 mv "$d/later" "$d/upstream"
+(
+  export XDG_CONFIG_HOME="$d/xdg"
+  unset AP_CONTROL AP_TOKEN
+  bin/ap psql staging -Atc 'select current_user' | grep -Fx reader
+  bin/ap connections | grep -Fx "staging 127.0.0.1:$port"
+)
 deny env PGPASSWORD=wrong psql -Xw -c 'select 1'
 deny env PGUSER=postgres psql -Xw -c 'select 1'
 deny env PGOPTIONS=-crole=postgres psql -Xw -c 'select 1'
