@@ -21,7 +21,7 @@ func validRequest(r *http.Request, host string) bool {
 	if r.Method == "GET" && (r.ContentLength != 0 || len(r.TransferEncoding) > 0) {
 		return false
 	}
-	for _, k := range []string{"Upgrade", "X-HTTP-Method-Override", "X-Method-Override", "X-HTTP-Method", "Content-Encoding", "Trailer"} {
+	for _, k := range []string{"Upgrade", "X-HTTP-Method-Override", "X-Method-Override", "X-HTTP-Method", "Trailer"} {
 		if len(r.Header.Values(k)) > 0 {
 			return false
 		}
@@ -48,6 +48,12 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 			op = g.source.apiRoute(r)
 		}
 	}
+	// Only stock Git upload-pack negotiation uses compressed requests.
+	// Stream the bytes intact, keeping JSON validation on unencoded bodies.
+	if enc := r.Header.Values("Content-Encoding"); len(enc) > 0 && (host != "github.com" || op.kind != "git-upload-pack" || r.Method != "POST" || len(enc) != 1 || enc[0] != "gzip") {
+		http.Error(w, "unsupported request encoding", 403)
+		return
+	}
 	if op.kind == "" {
 		http.Error(w, "unsupported GitHub operation or repository", 403)
 		return
@@ -65,7 +71,7 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 		return
 	}
 	out.ContentLength = r.ContentLength
-	for _, key := range []string{"Content-Type", "Accept", "User-Agent", "If-None-Match", "If-Modified-Since", "X-GitHub-Api-Version", "Git-Protocol"} {
+	for _, key := range []string{"Content-Type", "Content-Encoding", "Accept", "User-Agent", "If-None-Match", "If-Modified-Since", "X-GitHub-Api-Version", "Git-Protocol"} {
 		if v := r.Header.Get(key); v != "" {
 			out.Header.Set(key, v)
 		}

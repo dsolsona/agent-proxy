@@ -248,3 +248,11 @@ prevents io.Copy from bypassing Write. The real subprocess test now accepts
 64 KiB and rejects overflow without retaining excess bytes. go test -race
 ./internal/secrets, make check and git diff --check passed. No live providers.
 Next run make test-github with multiple distinct branch tips.
+
+## PR 2 review — Git compression
+
+The expanded 60-tip fixture failed clone with exit 128 and the gzip unit
+test received 403. Allow one gzip encoding on authorized upload-pack POSTs
+only, with no decompression in the gateway. The CGI backend observed gzip.
+go test -race ./internal/githubapp -run RequestEncoding, make test-github,
+make check and git diff --check passed. Next exercise numeric REST links.

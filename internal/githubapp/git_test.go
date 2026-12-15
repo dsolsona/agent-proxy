@@ -89,3 +89,42 @@ func TestStreaming(t *testing.T) {
 		t.Fatal("write replay or stale token")
 	}
 }
+
+func TestRequestEncoding(t *testing.T) {
+	f := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Content-Encoding") != "gzip" {
+			t.Error("lost encoding")
+		}
+	}))
+	for _, tc := range []struct {
+		host, path, method string
+		enc                []string
+		status             int
+	}{
+		{"github.com", "/demo/project/git-upload-pack", "POST", []string{"gzip"}, 200},
+		{"github.com", "/demo/project/git-upload-pack", "POST", []string{"br"}, 403},
+		{"github.com", "/demo/project/git-upload-pack", "POST", []string{"gzip", "gzip"}, 403},
+		{"github.com", "/demo/project/git-receive-pack", "POST", []string{"gzip"}, 403},
+		{"github.com", "/demo/project/info/refs?service=git-upload-pack", "GET", []string{"gzip"}, 403},
+		{"api.github.com", "/repos/demo/project", "GET", []string{"gzip"}, 403},
+	} {
+		r, _ := http.NewRequest(tc.method, "https://"+tc.host+tc.path, nil)
+		for _, e := range tc.enc {
+			r.Header.Add("Content-Encoding", e)
+		}
+		if tc.method == "POST" {
+			r.Header.Set("Content-Type", "application/x-"+strings.TrimPrefix(tc.path, "/demo/project/")+"-request")
+		}
+		resp, err := f.client(true, "").Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.status {
+			t.Error(tc.path, tc.enc, resp.StatusCode)
+		}
+	}
+	if f.calls.Load() != 1 {
+		t.Error("unexpected forwarding")
+	}
+}

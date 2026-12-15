@@ -110,12 +110,21 @@ func TestClients(t *testing.T) {
 	tree := bare("mktree")
 	first := bare("commit-tree", tree, "-m", "seed")
 	bare("update-ref", "refs/heads/main", first)
+	// Distinct tips force Git to compress its upload-pack negotiation.
+	for i := range 60 {
+		id := bare("commit-tree", tree, "-m", fmt.Sprintf("tip %d", i))
+		bare("update-ref", fmt.Sprintf("refs/heads/feature%d", i), id)
+	}
+	var compressed atomic.Bool
 	backend := &cgi.Handler{Path: git("", "--exec-path") + "/git-http-backend", Dir: dir, Env: []string{"GIT_PROJECT_ROOT=" + dir, "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=fixture", "HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1"}}
 	var created atomic.Bool
 	f := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "github.com" {
 			fakeAPI(t, w, r, &created)
 			return
+		}
+		if r.URL.Path == "/demo/project.git/git-upload-pack" && r.Header.Get("Content-Encoding") == "gzip" {
+			compressed.Store(true)
 		}
 		// CGI requires a known length. Only the fixture buffers chunked pushes.
 		if r.ContentLength < 0 {
@@ -134,6 +143,9 @@ func TestClients(t *testing.T) {
 	t.Log(run(true, "git --version; gh --version"))
 	run(false, "ap git ls-remote https://github.com/demo/private.git")
 	run(true, "ap git clone https://github.com/demo/project.git")
+	if !compressed.Load() {
+		t.Fatal("clone did not exercise gzip negotiation")
+	}
 	local := func(script string) string { return run(true, "cd project; "+script) }
 	if !strings.Contains(local("ap git ls-remote origin"), first) {
 		t.Fatal("ls-remote")
