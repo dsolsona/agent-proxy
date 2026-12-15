@@ -1,17 +1,16 @@
-Continue building agent-proxy autonomously on this worker's current branch.
+Implement docs/superpowers/plans/2026-12-15-unified-daemon.md end to end
+on this worker's existing task branch. The goal is one agent-proxy process,
+one YAML file, all six independent listeners and shared secret resolution.
+
 Start with git status -sb and git log -5 --oneline. Read AGENTS.md, README.md,
-docs/progress.md and docs/roadmap.md. Reconcile the handoff with the checkout
-and resume the first unfinished acceptance check. Run make check for a baseline.
+docs/roadmap.md, the latest handoff in docs/progress.md and the full plan.
+PR #2 has merged. The older worker instructions are historical. Run make check
+for a baseline and follow the repository's Go guidance before editing Go.
 
-Work through gcloud, kubectl, PostgreSQL and MCP in roadmap order. Continue
-across milestones without stopping for routine decisions. Use local disposable
-fixtures, stock CLIs and guest Docker. Keep the proxy usable outside a VM.
-Do not access real cloud accounts, use the Codex login as a test credential,
-push commits, or modify the laptop. Keep all changes on this worker branch.
-
-For each slice, implement the feature, test its critical success and denial
-paths, update docs/progress.md with evidence and the next action, verify and
-commit. If blocked, document the reproducer and continue independent checks.
-Before ending, leave a clean handoff including remaining risks and exact commands
-for the next session. Stop after the five priority capabilities are verified
-or when all remaining work requires external input.
+Work autonomously through all five tasks. Write focused regression tests,
+update the handoff and commit each verified milestone locally. Use only
+disposable guest services, synthetic secrets and guest Docker. Do not use
+real provider accounts, worker logins in tests, the host or sibling checkouts.
+Do not publish or open a PR. If a fixture is blocked, record the reproducer
+and continue independent work. Finish with the verification report, commit
+IDs and remaining risks. Leave the branch clean.

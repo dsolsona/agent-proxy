@@ -325,3 +325,16 @@ same process-local fixture mask as before. No live App, provider identities,
 public smoke or real repository writes were used for testing. Next repeat
 make test-github before changing the reviewed client documents or Git
 transport. A live App trial still requires separate authorization.
+
+## Next worker — one daemon and shared secrets
+
+PR #2 merged at `4e3c362`. Earlier next actions describe historical runs.
+The [implementation plan](superpowers/plans/2026-12-15-unified-daemon.md)
+and `.microvm.d/task.md` replace the original five-mode assignment.
+Start with `make check`, then task 1. The current runtime still accepts
+one mode per process. This handoff changes documentation only. Combined
+startup, the v2 example and shared provider behavior await implementation.
+
+Planning baseline passed `make check` including race tests, vet and all six
+v1 examples. The plan's YAML snippets parsed and the handoff links resolved.
+No guest, Docker integration or live provider checks ran for this docs change.

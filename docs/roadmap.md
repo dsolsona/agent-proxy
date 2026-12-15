@@ -1,6 +1,16 @@
 # Delivery plan
 
-Proceed in order. A milestone is complete when its checks pass and the working
+## Next milestone
+
+Follow the [one daemon and shared secrets plan](superpowers/plans/2026-12-15-unified-daemon.md).
+One foreground process owns all configured listeners in a single YAML file.
+Keep the existing protocol boundaries and v1 inputs. Share secret providers
+across all daemon credentials. Verify rollback, shutdown and concurrent use
+before adding new integrations.
+
+## Capability history and backlog
+
+A milestone is complete when its checks pass and the working
 example and limitations are documented. Keep changes local.
 
 1. **HTTP and HTTPS.** Validate YAML, enforce peer, domain, port and IP rules,
