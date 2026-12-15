@@ -21,6 +21,17 @@ const maxSecret = 64 << 10
 
 var unavailable = errors.New("secret unavailable")
 
+var helperDirs = []string{"/usr/local/bin", "/usr/bin", "/bin"}
+
+func helperPath(name string, dirs []string) string {
+	for _, d := range dirs {
+		if p, err := exec.LookPath(filepath.Join(d, name)); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
 func Resolve(ctx context.Context, s config.SecretSource) ([]byte, error) {
 	if ctx.Err() != nil || !s.Valid() {
 		return nil, unavailable
@@ -40,7 +51,10 @@ func Resolve(ctx context.Context, s config.SecretSource) ([]byte, error) {
 	case s.Env != "":
 		data = []byte(os.Getenv(s.Env))
 	default:
-		return provider(ctx, s, "/usr/local/bin", "/usr/bin", "/bin")
+		if s.Keyring != nil && os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+			return nil, unavailable
+		}
+		return provider(ctx, s, helperDirs...)
 	}
 	return checked(ctx, data)
 }
@@ -83,13 +97,7 @@ func provider(ctx context.Context, s config.SecretSource, dirs ...string) ([]byt
 	default:
 		return nil, errors.New("secret provider unavailable")
 	}
-	var path string
-	for _, d := range dirs {
-		if p, err := exec.LookPath(filepath.Join(d, name)); err == nil {
-			path = p
-			break
-		}
-	}
+	path := helperPath(name, dirs)
 	if path == "" {
 		return nil, errors.New("secret requires " + name)
 	}
@@ -187,4 +195,36 @@ func helperEnv(name string) []string {
 		}
 	}
 	return env
+}
+
+// GeneratedKeyring mutates only random, per-initialization accounts.
+// A nil value removes an item during rollback.
+func GeneratedKeyring(ctx context.Context, s config.SecretSource, value []byte) error {
+	if !s.Valid() || s.Keyring == nil || s.Keyring.Service != "agent-proxy" || !strings.HasPrefix(s.Keyring.Account, "generated.") {
+		return unavailable
+	}
+	args := []string{"store", "--label=agent-proxy"}
+	if value == nil {
+		args = []string{"clear"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	path := helperPath("secret-tool", helperDirs)
+	if path == "" || os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+		return unavailable
+	}
+	cmd := exec.CommandContext(ctx, path, append(args, "service", s.Keyring.Service, "account", s.Keyring.Account)...)
+	cmd.Env = helperEnv("secret-tool")
+	cmd.Stdin = bytes.NewReader(value)
+	cmd.WaitDelay = time.Second
+	if cmd.Run() != nil {
+		return unavailable
+	}
+	if value != nil {
+		got, err := Resolve(ctx, s)
+		if err != nil || !bytes.Equal(got, value) {
+			return unavailable
+		}
+	}
+	return nil
 }

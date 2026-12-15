@@ -35,8 +35,10 @@ type Manager struct {
 }
 type binding struct {
 	net.Listener
-	sessions map[net.Conn]context.CancelFunc
-	idle     *time.Timer
+	sessions  map[net.Conn]context.CancelFunc
+	idle      *time.Timer
+	leases    map[net.Conn]struct{}
+	temporary bool
 }
 
 func read(ctx context.Context, source config.SecretSource) string {
@@ -115,12 +117,19 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch op {
+	case "lease":
+		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+			w.WriteHeader(400)
+			return
+		}
+		m.lease(w, r, name)
 	case "connect":
 		b := m.open(name)
 		if b == nil {
 			w.WriteHeader(503)
 			return
 		}
+		b.temporary = false
 		fmt.Fprintln(w, b.Addr().(*net.TCPAddr).Port)
 	case "disconnect":
 		if m.active[name] == nil {
@@ -146,7 +155,7 @@ func (m *Manager) open(name string) *binding {
 	if err != nil {
 		return nil
 	}
-	b := &binding{Listener: ln, sessions: make(map[net.Conn]context.CancelFunc)}
+	b := &binding{Listener: ln, leases: make(map[net.Conn]struct{}), sessions: make(map[net.Conn]context.CancelFunc)}
 	m.active[name] = b
 	m.schedule(name, b)
 	m.log.Info("open", "resource", name)
@@ -157,14 +166,18 @@ func (m *Manager) open(name string) *binding {
 }
 
 func (m *Manager) schedule(name string, b *binding) {
-	if m.policy.Resources[name].Always || len(b.sessions) > 0 {
+	if m.policy.Resources[name].Always || len(b.sessions) > 0 || len(b.leases) > 0 {
+		return
+	}
+	if b.temporary {
+		m.drop(name)
 		return
 	}
 	var timer *time.Timer
 	timer = time.AfterFunc(m.policy.Idle, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if m.active[name] == b && b.idle == timer && len(b.sessions) == 0 {
+		if m.active[name] == b && b.idle == timer && len(b.sessions) == 0 && len(b.leases) == 0 {
 			m.drop(name)
 		}
 	})
@@ -218,6 +231,9 @@ func (m *Manager) accept(name string, b *binding) {
 func (m *Manager) drop(name string) {
 	b := m.active[name]
 	delete(m.active, name)
+	for c := range b.leases {
+		c.Close()
+	}
 	b.Close()
 	if b.idle != nil {
 		b.idle.Stop()
@@ -237,4 +253,50 @@ func (m *Manager) Close() {
 	}
 	m.mu.Unlock()
 	m.wg.Wait()
+}
+
+// A lease owns one control connection until EOF, disconnect or shutdown.
+// Read the socket directly: net/http can stop detecting a closed client
+// after buffering a byte of a pipelined request. No second request is valid.
+func (m *Manager) lease(w http.ResponseWriter, r *http.Request, name string) {
+	existing := m.active[name] != nil
+	b := m.open(name)
+	if b == nil || len(b.leases) >= 64 {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	conn, buf, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		if !existing {
+			m.drop(name)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	policy := m.policy.Resources[name]
+	if !existing && !policy.Always {
+		b.temporary = true
+	}
+	if b.idle != nil {
+		b.idle.Stop()
+		b.idle = nil
+	}
+	b.leases[conn] = struct{}{}
+	m.mu.Unlock()
+	defer func() {
+		conn.Close()
+		m.mu.Lock()
+		delete(b.leases, conn)
+		if m.active[name] == b {
+			m.schedule(name, b)
+		}
+	}()
+	stop := context.AfterFunc(r.Context(), func() { conn.Close() })
+	defer stop()
+	conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	// Database and role have already passed config.Name. The response is
+	// delimited by EOF, so the client's response body holds the lease open.
+	if _, err := fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nConnection: close\r\nAp-Port: %d\r\nAp-Database: %s\r\nAp-User: %s\r\n\r\n", policy.Port, policy.Database, policy.Role); err == nil {
+		buf.ReadByte()
+	}
 }

@@ -6,8 +6,9 @@
 
 Use Linux, Go 1.27.1 or newer, Make and a C toolchain for the race detector.
 Run `make fmt` after Go edits. Run `make check` to build both binaries, run
-race tests, check formatting, run vet and validate every example. Initial
-module downloads may need network access.
+race tests, check formatting, run vet and validate every example. Run
+`go mod download` separately on a fresh guest. The check target disables
+module and toolchain downloads and clears integration switches.
 
 `TestCombinedProcess` builds temporary CLI binaries and runs HTTP, MCP
 and PostgreSQL in one subprocess. The child binaries use ordinary Go builds.
@@ -25,6 +26,7 @@ Run the local release checks sequentially in a disposable guest.
 ```sh
 make check
 go test -race -count=1 -timeout 45s ./...
+make test-keyring
 make test-github
 make test-cloud
 make test-kube
@@ -55,12 +57,11 @@ The gateway itself needs no VM.
 
 The [development profile](../.microvm.d/config.toml) requests 4 vCPUs,
 8 GiB RAM, a 40 GiB sparse disk and Docker inside the guest. Review the
-profile and guest hooks before launch. The [old worker task](../.microvm.d/task.md)
-is historical. Write the current assignment in a private file before launch.
-The task starts autonomous development. Codex runs without command approvals
-inside the VM. The helper can copy the operator's credentials. Check
-`codex_auth` and `github_auth` in the resolved config. For a credential
-isolation test, disable credential transfer and use a fresh client environment.
+profile, guest hooks and [worker task](../.microvm.d/task.md) before launch.
+Codex runs without command approvals in the VM. This profile enables Tern
+and copies the host Codex login and full GitHub CLI token when available.
+Set `codex_auth = false` and `github_auth = false` before creating a worker
+for credential isolation tests.
 
 Run from the agent-proxy checkout. Pick an unused worker name.
 
@@ -69,7 +70,7 @@ microvm check
 microvm config
 microvm base
 microvm base info
-microvm run proxy-dev --prompt "$(cat .local/task.md)"
+microvm run proxy-dev --prompt "$(cat .microvm.d/task.md)"
 ```
 
 The helper reuses compatible bases. Use `microvm base --rebuild` after
@@ -86,3 +87,11 @@ Pass the task as an argument so SSH retains interactive stdin.
 
 Running the development profile does not route guest egress through agent-proxy.
 See [network boundaries](README.md#decide-where-to-run-it).
+
+Run `make test-keyring` outside any desktop session in a disposable Linux
+guest with dbus, libglib2.0-bin, libsecret-tools and gnome-keyring. It
+compiles four tagged test binaries and creates a private bus and temporary
+home. The six-mode fixture uses synthetic GitHub grants and an absent
+cloud token. Separate tests rotate the App key, cloud token and database
+password. A stalled private bus exercises cancellation during managed
+startup. No provider accounts are needed.

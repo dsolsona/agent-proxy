@@ -182,10 +182,22 @@ func TestCloud(t *testing.T) {
 		}
 	})
 	if os.Getenv("AP_GCLOUD_TEST") != "" {
+		clientDir := dir + "/.config/agent-proxy/client"
+		if err := os.MkdirAll(clientDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for dst, src := range map[string]string{"cloud.pem": c.Cert, "cloud.password": c.Password.File} {
+			if err := os.Link(src, clientDir+"/"+dst); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(clientDir+"/cloud.addr", []byte(strings.TrimPrefix(proxy.URL, "http://")), 0600); err != nil {
+			t.Fatal(err)
+		}
 		seen.Clear()
 		for _, args := range []string{"compute instances list", "storage buckets list", "services vpc-peerings list --network=test"} {
 			cmd := exec.CommandContext(t.Context(), "../../bin/ap", strings.Fields("gcloud "+args+" --project=agent-proxy-test --format=json")...)
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "AP_CONFIG=" + dir + "/sdk", "AP_CA=" + c.Cert, "AP_CLOUD_PASSWORD=" + c.Password.File, "AP_PROXY=" + proxy.URL}
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir}
 			out, err := cmd.CombinedOutput()
 			if err != nil || !bytes.Contains(out, []byte("fixture")) {
 				t.Fatalf("%s: %v %s %s", args, err, out, logs())

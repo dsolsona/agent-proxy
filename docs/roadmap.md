@@ -1,5 +1,16 @@
 # Delivery plan
 
+## Managed local setup
+
+[Version 3 and managed setup](README.md#migrate-to-version-3) add
+loopback defaults, verified PostgreSQL hostname connections, offline
+effective settings and one local daemon. Provisioned tools include
+psql and kubectl. Linux Secret Service verification uses a disposable
+private bus. See [the handoff](progress.md) for exact results.
+Future work includes in-place policy updates, certificate renewal and
+testing additional Secret Service implementations. Keep live provider
+trials separately authorized.
+
 ## Unified daemon
 
 The [one daemon plan](superpowers/plans/2026-12-15-unified-daemon.md)

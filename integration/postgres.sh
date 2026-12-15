@@ -3,6 +3,7 @@ set -euo pipefail
 d=$(mktemp -d)
 name=ap-pg-$$
 cleanup() {
+  if [[ -n ${managed:-} ]]; then managed_ap stop || true; fi
   if [[ -n ${pid:-} ]]; then kill "$pid" || true; wait "$pid" || true; fi
   if [[ -n ${cid:-} ]]; then docker rm -fv "$cid" >/dev/null || echo "fixture cleanup failed" >&2; fi
   rm -rf "$d"
@@ -30,6 +31,14 @@ DB_PASSWORD="$(cat "$d/later")" bin/agent-proxy serve -config "$d/config" 2>"$d/
 pid=$!
 sleep .3
 kill -0 "$pid"
+(
+  export XDG_CONFIG_HOME="$d/xdg"
+  unset AP_CONTROL AP_TOKEN
+  bin/ap init -config "$d/config"
+  if bin/ap psql staging -Atc 'select 1' >"$d/err" 2>&1; then exit 1; fi
+  for i in {1..30}; do [[ -z $(bin/ap connections) ]] && break; sleep .1; done
+  [[ -z $(bin/ap connections) ]]
+)
 port=$(bin/ap connect staging)
 [[ $(bin/ap connect staging) == "$port" ]]
 bin/ap connections | grep -Fx "staging 127.0.0.1:$port"
@@ -39,6 +48,12 @@ query(){ psql -XAtw -v ON_ERROR_STOP=1 -c "$1"; }
 deny(){ if "$@" >"$d/err" 2>&1; then exit 1; fi; }
 deny query 'select 1'
 mv "$d/later" "$d/upstream"
+(
+  export XDG_CONFIG_HOME="$d/xdg"
+  unset AP_CONTROL AP_TOKEN
+  bin/ap psql staging -Atc 'select current_user' | grep -Fx reader
+  bin/ap connections | grep -Fx "staging 127.0.0.1:$port"
+)
 deny env PGPASSWORD=wrong psql -Xw -c 'select 1'
 deny env PGUSER=postgres psql -Xw -c 'select 1'
 deny env PGOPTIONS=-crole=postgres psql -Xw -c 'select 1'
@@ -67,3 +82,29 @@ bin/ap disconnect reporting
 kill "$pid";wait "$pid";unset pid
 deny query 'select 1'
 for file in control client-password upstream; do if grep -qFf "$d/$file" "$d/log"; then exit 1; fi; done
+
+# The operator receives no libpq variables or personal client configuration.
+managed_ap(){ env -i PATH="$PATH" HOME="$d" XDG_CONFIG_HOME="$d/managed" bin/ap "$@"; }
+# Role creation used command substitution. Match those bytes exactly in v3.
+tr -d '\n' <"$d/upstream" >"$d/exact"
+cat >"$d/v3" <<YAML
+version: 3
+postgres:
+  listen: $AP_CONTROL
+  connections:
+    staging:
+      host: ${addr%:*}
+      port: ${addr##*:}
+      database: app
+      user: reader
+      password: {file: $d/exact}
+      ca: $d/postgres.pem
+YAML
+managed_ap init -config "$d/v3"
+managed_ap start
+managed=yes
+managed_ap psql staging -Atc 'select current_user,ssl from pg_stat_ssl where pid=pg_backend_pid()' | grep -Fx 'reader|t'
+for i in {1..30}; do [[ -z $(managed_ap connections) ]] && break; sleep .1; done
+[[ -z $(managed_ap connections) ]]
+managed_ap stop
+unset managed

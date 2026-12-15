@@ -61,8 +61,16 @@ func checkJWT(t *testing.T, r *http.Request, key *rsa.PublicKey, now time.Time) 
 	}
 }
 
-func TestTokens(t *testing.T) {
-	cfg, key := fixture(t)
+func TestTokens(t *testing.T) { testTokens(t, nil) }
+
+func testTokens(t *testing.T, rotate func() (config.GitHub, *rsa.PublicKey)) {
+	var cfg config.GitHub
+	var key *rsa.PublicKey
+	if rotate != nil {
+		cfg, key = rotate()
+	} else {
+		cfg, key = fixture(t)
+	}
 	now := time.Now().UTC().Truncate(time.Second)
 	var count atomic.Int32
 	mode := ""
@@ -134,6 +142,9 @@ func TestTokens(t *testing.T) {
 	wg.Wait()
 	if count.Load() != 1 {
 		t.Fatal("concurrent mint")
+	}
+	if rotate != nil {
+		_, key = rotate()
 	}
 	now = now.Add(55 * time.Minute)
 	if v, err := s.Token(t.Context()); err != nil || v != "test2" {

@@ -1,8 +1,12 @@
 package database
 
 import (
+	"bufio"
+	"context"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
@@ -117,5 +121,125 @@ func TestPasswordBytes(t *testing.T) {
 	r.LegacyFile = true
 	if password(t.Context(), r) != "password" {
 		t.Fatal("lost legacy trimming")
+	}
+}
+
+func TestPin(t *testing.T) {
+	ip := netip.MustParseAddr("10.1.2.3")
+	excluded := netip.MustParseAddrPort("10.2.3.4:5432")
+	if pin([]netip.Addr{ip}, 5432, excluded) != netip.AddrPortFrom(ip, 5432) {
+		t.Fatal("wrong destination")
+	}
+	for _, bad := range []string{"127.0.0.1", "10.2.3.4", "169.254.169.254", "0.0.0.0", "::1"} {
+		if pin([]netip.Addr{ip, netip.MustParseAddr(bad)}, 5432, excluded).IsValid() {
+			t.Error(bad)
+		}
+	}
+}
+
+func TestDNSDial(t *testing.T) {
+	t.Setenv("TEST_UPSTREAM", "synthetic")
+	r := config.Resource{Host: "db.example.org", UpstreamPort: 6432, SystemRoots: true, Secret: config.SecretSource{Env: "TEST_UPSTREAM"}}
+	queries, dials := 0, 0
+	lookup := func(_ context.Context, network, name string) ([]netip.Addr, error) {
+		queries++
+		if network != "ip4" || name != "db.example.org." {
+			t.Fatal("relative query")
+		}
+		return []netip.Addr{netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("10.0.0.6")}, nil
+	}
+	dial := func(_ context.Context, network, addr string) (net.Conn, error) {
+		dials++
+		if network != "tcp4" || addr != "10.0.0.5:6432" {
+			t.Fatal("not pinned")
+		}
+		return nil, net.ErrClosed
+	}
+	c := upstreamConfig(t.Context(), r, nil, lookup, dial)
+	if c == nil || c.TLSConfig == nil || c.TLSConfig.InsecureSkipVerify || c.TLSConfig.ServerName != r.Host || len(c.Fallbacks) != 0 {
+		t.Fatal("unsafe TLS settings")
+	}
+	c.DialFunc(t.Context(), "tcp", "other.invalid:5432")
+	if queries != 1 || dials != 1 {
+		t.Fatal("unexpected resolution")
+	}
+}
+
+func leaseFixture(t *testing.T) (*Manager, *httptest.Server) {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+	m := &Manager{policy: &config.Postgres{Idle: time.Minute, Resources: map[string]config.Resource{"db": {Port: port, Role: "reader", Database: "app"}}}, log: slog.Default(), control: strings.Repeat("c", 32), active: map[string]*binding{}}
+	srv := httptest.NewUnstartedServer(m)
+	t.Cleanup(srv.Close)
+	m.listen = netip.MustParseAddrPort(srv.Listener.Addr().String())
+	srv.Start()
+	t.Cleanup(m.Close)
+	return m, srv
+}
+func TestDisconnectEndsLease(t *testing.T) {
+	m, srv := leaseFixture(t)
+	call := func(op string) *http.Response {
+		req, err := http.NewRequestWithContext(t.Context(), "POST", srv.URL+"/"+op+"/db", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+m.control)
+		res, err := srv.Client().Do(req)
+		if err != nil || res.StatusCode != 200 {
+			t.Fatal("control", err)
+		}
+		return res
+	}
+	lease := call("lease")
+	defer lease.Body.Close()
+	call("disconnect").Body.Close()
+	call("connect").Body.Close()
+	done := make(chan struct{})
+	go func() { io.Copy(io.Discard, lease.Body); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("control stream outlived disconnected binding")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active["db"] == nil {
+		t.Fatal("replacement listener lost")
+	}
+}
+
+func TestAbandonedLease(t *testing.T) {
+	m, _ := leaseFixture(t)
+	c, e := net.Dial("tcp4", m.listen.String())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(2 * time.Second))
+	io.WriteString(c, "POST /lease/db HTTP/1.1\r\nHost: "+m.listen.String()+"\r\nAuthorization: Bearer "+m.control+"\r\n\r\n")
+	r, e := http.ReadResponse(bufio.NewReader(c), nil)
+	if e != nil || r.StatusCode != 200 {
+		t.Fatal("lease response", e)
+	}
+	// Any further input invalidates the single-request lease.
+	io.WriteString(c, "X")
+	defer func() { c.Close(); r.Body.Close() }()
+	deadline := time.Now().Add(time.Second)
+	for {
+		m.mu.Lock()
+		active := len(m.active) > 0
+		m.mu.Unlock()
+		if !active {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("abandoned lease retained listener")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

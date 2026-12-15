@@ -1,4 +1,4 @@
-// Command ap prepares client settings and replaces itself with the stock CLI.
+// Command ap manages one local daemon and launches provisioned clients.
 package main
 
 import (
@@ -13,32 +13,85 @@ import (
 	"agent-proxy/internal/intercept"
 )
 
+const usage = `Usage:
+  ap config show --effective [-config FILE]
+  ap init [-config FILE] [--keyring] [--client-key FILE]
+  ap start | status | stop
+  ap connect NAME | connections | disconnect [NAME]
+  ap psql NAME [input and display options]
+  ap kubectl CONTEXT COMMAND [args...]
+  ap git | gh | gcloud [args...]
+
+The default policy is config.yaml. State lives in the user config directory
+under agent-proxy. Provision only client/ to the assigned client. AP_CLIENT_DIR
+can select an absolute client directory. See docs/README.md for legacy settings.`
+
 func main() {
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "connect", "connections", "disconnect":
-			if err := control(os.Args[1:]); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
-			}
-			return
+	code, err := dispatch(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		if code == 0 {
+			code = 1
 		}
 	}
-	if len(os.Args) < 2 || (os.Args[1] != "gcloud" && os.Args[1] != "git" && os.Args[1] != "gh") || os.Getenv("AP_CA") == "" || os.Getenv("AP_PROXY") == "" || os.Getenv("AP_CONFIG") == "" {
-		fmt.Fprintln(os.Stderr, "usage: AP_CLOUD_PASSWORD=... AP_CA=... AP_PROXY=... AP_CONFIG=... ap {gcloud|git|gh} ...")
-		os.Exit(2)
+	if code != 0 {
+		os.Exit(code)
 	}
+}
+
+func dispatch(args []string) (int, error) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, usage)
+		return 2, nil
+	}
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Println(usage)
+		return 0, nil
+	case "init", "start", "stop", "status", "_daemon":
+		return 0, manage(args)
+	case "config":
+		return 0, show(args[1:])
+	case "kubectl":
+		return 0, kubectl(args[1:])
+	case "connect", "connections", "disconnect", "psql", "git", "gh", "gcloud":
+		if err := provision(args[0]); err != nil {
+			return 1, err
+		}
+	default:
+		fmt.Fprintln(os.Stderr, usage)
+		return 2, nil
+	}
+	switch args[0] {
+	case "psql":
+		return psql(args[1:])
+	case "connect", "connections", "disconnect":
+		return 0, control(args)
+	}
+	if os.Getenv("AP_CA") == "" || os.Getenv("AP_PROXY") == "" || os.Getenv("AP_CONFIG") == "" {
+		return 2, unavailable
+	}
+	return 0, proxyClient(args)
+}
+
+func proxyClient(args []string) error {
 	proxy := os.Getenv("AP_PROXY")
 	host, ok := strings.CutPrefix(proxy, "http://")
 	addr, err := netip.ParseAddrPort(host)
 	if !ok || err != nil || addr.Addr().String() != "127.0.0.1" || addr.Port() == 0 {
-		fmt.Fprintln(os.Stderr, "AP_PROXY must be http://127.0.0.1:PORT")
-		os.Exit(2)
+		return fmt.Errorf("AP_PROXY must be http://127.0.0.1:PORT")
 	}
 	password, err := intercept.ClientPassword(os.Getenv("AP_CLOUD_PASSWORD"))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return err
+	}
+	if args[0] == "gcloud" {
+		for _, entry := range os.Environ() {
+			name, _, _ := strings.Cut(entry, "=")
+			if strings.HasPrefix(name, "CLOUDSDK_") || strings.HasPrefix(name, "GOOGLE_") || name == "ALL_PROXY" || name == "all_proxy" {
+				os.Unsetenv(name)
+			}
+		}
 	}
 	settings := map[string]string{
 		"CLOUDSDK_CONFIG":                                 os.Getenv("AP_CONFIG"),
@@ -53,19 +106,17 @@ func main() {
 		"CLOUDSDK_PROXY_PASSWORD":                         password,
 		"https_proxy":                                     proxy, "HTTPS_PROXY": proxy, "http_proxy": proxy, "HTTP_PROXY": proxy, "no_proxy": "", "NO_PROXY": "",
 	}
-	if os.Args[1] != "gcloud" {
+	if args[0] != "gcloud" {
 		settings = githubSettings(host, password)
 	}
 	for key, value := range settings {
 		if err := os.Setenv(key, value); err != nil {
-			fmt.Fprintln(os.Stderr, "invalid client environment")
-			os.Exit(2)
+			return fmt.Errorf("invalid client environment")
 		}
 	}
-	path, err := exec.LookPath(os.Args[1])
+	path, err := exec.LookPath(args[0])
 	if err == nil {
-		err = syscall.Exec(path, os.Args[1:], os.Environ())
+		err = syscall.Exec(path, args, os.Environ())
 	}
-	fmt.Fprintln(os.Stderr, err)
-	os.Exit(1)
+	return err
 }

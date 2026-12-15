@@ -3,6 +3,7 @@ set -euo pipefail
 d=$(mktemp -d)
 name=ap-$(openssl rand -hex 6)
 cleanup() {
+  if [[ -n ${managed:-} ]]; then bin/ap stop || true; fi
   if [[ -n ${watcher:-} ]]; then kill "$watcher" || true; wait "$watcher" || true; fi
   if [[ -n ${pid:-} ]]; then kill "$pid" || true; wait "$pid" || true; fi
   local status=0
@@ -37,6 +38,11 @@ probe(){ curl -qsS --noproxy '*' --max-time 5 --cacert "$d/staging-gateway.pem" 
 if probe 2>"$d/anonymous" || probe --cert "$d/other.pem" --key "$d/other.key" 2>"$d/other"; then exit 1; fi
 probe --fail --cert "$d/staging.pem" --key "$d/staging.key"
 client(){ kubectl --kubeconfig "$d/client" --cache-dir "$d/cache" "$@"; }
+export XDG_CONFIG_HOME="$d/xdg"
+bin/ap init -config "$d/config" --client-key "$d/staging.key"
+bin/ap kubectl staging get pods -n kube-system
+if bin/ap kubectl staging get secrets 2>"$d/denied"; then exit 1; fi
+grep -q 'system:serviceaccount:default:reader' "$d/denied"
 client api-resources > "$d/resources"
 grep -q pods "$d/resources"
 client -n kube-system get pods
@@ -57,3 +63,26 @@ client -n kube-system logs "kube-apiserver-$name-control-plane" --tail=5 > "$d/o
 test -s "$d/output"
 client -n kube-system exec "etcd-$name-control-plane" -- etcd --version | grep "etcd Version"
 if grep -Ff "$d/token" "$d/log"; then exit 1; fi
+
+# Exercise a fresh managed v3 setup against the same disposable RBAC grant.
+kill "$pid"
+wait "$pid"
+unset pid
+export XDG_CONFIG_HOME="$d/managed"
+cat >"$d/v3" <<YAML
+version: 3
+kube:
+  listen: 127.0.0.1:$port
+  context: staging
+  server: ${addr#https://}
+  ca: $d/ca
+  token: {file: $d/token}
+YAML
+bin/ap init -config "$d/v3"
+bin/ap start
+managed=yes
+bin/ap kubectl staging get pods -n kube-system
+if bin/ap kubectl staging get secrets 2>"$d/denied"; then exit 1; fi
+grep -q 'system:serviceaccount:default:reader' "$d/denied"
+bin/ap stop
+unset managed

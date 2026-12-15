@@ -64,8 +64,13 @@ type rig struct {
 
 func setup(t *testing.T, h http.Handler) *rig {
 	t.Helper()
+	return setupWith(t, h, certificate)
+}
+
+func setupWith(t *testing.T, h http.Handler, issue func(*testing.T, *config.GitHub) tls.Certificate) *rig {
+	t.Helper()
 	cfg, _ := fixture(t)
-	cert := certificate(t, &cfg)
+	cert := issue(t, &cfg)
 	f := &rig{cfg: cfg, roots: x509.NewCertPool()}
 	ca, err := os.ReadFile(filepath.Join(filepath.Dir(cfg.Cert), "ca"))
 	if err != nil || !f.roots.AppendCertsFromPEM(ca) {

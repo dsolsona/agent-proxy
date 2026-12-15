@@ -151,3 +151,110 @@ func TestLegacyAlternatives(t *testing.T) {
 		}
 	}
 }
+
+func TestMinimal(t *testing.T) {
+	b, err := os.ReadFile("../../examples/minimal.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	modes, err := ReadDaemon(strings.NewReader(doc))
+	if err != nil || len(modes) != 6 {
+		t.Fatal(err)
+	}
+	for i, p := range []uint16{3128, 3130, 3131, 3132, 3133, 3134} {
+		c := modes[i]
+		if c.Listen.Port() != p || c.Listen.Addr() != c.Peer || !c.Peer.IsLoopback() {
+			t.Fatal("defaults")
+		}
+	}
+	var result strings.Builder
+	if err := Show(&result, modes); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"CLOUD_TOKEN", "app.key", "agent-proxy", "CLUSTER_TOKEN"} {
+		if strings.Contains(result.String(), s) {
+			t.Fatal("secret reference disclosed")
+		}
+	}
+	for _, s := range []string{"local_port: 15432", "port: 5432", "443", "80", "[redacted]"} {
+		if !strings.Contains(result.String(), s) {
+			t.Error(s)
+		}
+	}
+	for _, pair := range [][2]string{{"version: 3", "version: 2"}, {"mode: allowlist", "ports: []\n  mode: allowlist"}, {"cloud:", "cloud:\n  listen: 127.0.0.1:3128"}, {"cloud:", "cloud:\n  cert: foo"}, {"connections:", "first: 2000\n  connections:"}, {"host: db.example.org", "host: 169.254.169.254"}, {"host: db.example.org", "host: 127.1"}, {"database: app", "port: 0\n      database: app"}, {"database: app", "local_port: 3131\n      database: app"}, {"database: app", "ca: ''\n      database: app"}, {"permissions: {contents: read}", "permissions: {}"}} {
+		reject(t, strings.Replace(doc, pair[0], pair[1], 1))
+	}
+}
+
+func TestV3Overrides(t *testing.T) {
+	doc := `version: 3
+http:
+  listen: 10.1.2.3:10000
+  peer: 10.1.2.4
+  mode: allowlist
+  allow: [example.org]
+  ports: [8443]
+postgres:
+  connections:
+    z: {host: db.example.org, user: reader, database: app, password: {env: Z}, port: 6432, ca: private.pem}
+    beta: {host: 10.2.3.4, user: reader, database: app, password: {env: B}, local_port: 15432}
+    alpha: {host: 10.2.3.5, user: reader, database: app, password: {env: A}}
+`
+	modes, e := ReadDaemon(strings.NewReader(doc))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if modes[0].Listen.String() != "10.1.2.3:10000" || modes[0].Peer.String() != "10.1.2.4" || modes[0].HTTP.Allows("example.org", 443) || !modes[0].HTTP.Allows("example.org", 8443) {
+		t.Fatal("lost explicit policy")
+	}
+	r := modes[1].Postgres.Resources
+	if r["beta"].Port != 15432 || r["alpha"].Port != 15433 || r["z"].Port != 15434 || r["z"].UpstreamPort != 6432 || r["z"].SystemRoots || r["z"].CA != "private.pem" || r["z"].Excluded != modes[0].Listen {
+		t.Fatal("allocation or upstream settings")
+	}
+}
+
+func TestStrictV3Scalars(t *testing.T) {
+	b, err := os.ReadFile("../../examples/minimal.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range [][2]string{
+		{"user: reader", "user: true"},
+		{"database: app", "database: 42"},
+		{"account: db", "account: false"},
+		{"host: db.example.org", "host: db.example.org\n      always: yes"},
+		{"app_id: 123456", "app_id: 0123"},
+		{"mode: allowlist", "mode: allowlist\n  ports: [010]"},
+	} {
+		t.Run(tc[1], func(t *testing.T) { reject(t, strings.Replace(string(b), tc[0], tc[1], 1)) })
+	}
+}
+
+func TestAutomaticPortsAvoidExplicitEndpoints(t *testing.T) {
+	doc := `version: 3
+http: {mode: allow_all, listen: 127.0.0.1:15432}
+postgres:
+  connections:
+    db: {host: 127.0.0.1, port: 15433, user: reader, database: app, password: {env: TEST_DB}}
+`
+	modes, err := ReadDaemon(strings.NewReader(doc))
+	if err != nil || modes[1].Postgres.Resources["db"].Port != 15434 {
+		t.Fatal("automatic port collision", err)
+	}
+	reject(t, strings.Replace(doc, "port: 15433", "port: 15433, local_port: 15432", 1))
+}
+
+func TestV3UnmanagedWithoutHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	for _, doc := range []string{
+		"http: {mode: allow_all}",
+		"mcp: {token: {env: LOCAL}, servers: {docs: {address: '127.0.0.1:8101', tools: [lookup]}}}",
+	} {
+		if _, err := ReadDaemon(strings.NewReader("version: 3\n" + doc)); err != nil {
+			t.Error(err)
+		}
+	}
+	reject(t, "version: 3\ncloud: {token: {env: TOKEN}}")
+}

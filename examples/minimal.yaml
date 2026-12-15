@@ -1,0 +1,27 @@
+version: 3
+http:
+  mode: allowlist
+  allow: [example.com]
+cloud:
+  token: {env: CLOUD_TOKEN}
+kube:
+  context: staging
+  server: 127.0.0.1:6443
+  ca: .local/cluster.pem
+  token: {env: CLUSTER_TOKEN}
+postgres:
+  connections:
+    staging:
+      host: db.example.org
+      database: app
+      user: reader
+      password: {keyring: {service: agent-proxy, account: db}}
+mcp:
+  servers:
+    docs: {address: 127.0.0.1:8101, tools: [lookup]}
+github:
+  app_id: 123456
+  installation_id: 789012
+  private_key: {file: .local/app.key}
+  repositories: [demo/project]
+  permissions: {contents: read}

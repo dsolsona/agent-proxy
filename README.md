@@ -32,6 +32,35 @@ Expect `403 Forbidden` for the first request. The second opens a CONNECT
 tunnel and contacts example.com. Watch the JSON decisions in the first
 terminal. Press Ctrl-C there to stop the gateway.
 
+## Manage one local daemon
+
+On Linux, stop the foreground process before trying the same policy
+with the managed commands.
+
+```sh
+bin/ap config show --effective -config examples/local.yaml
+bin/ap init -config examples/local.yaml
+bin/ap start
+bin/ap status
+bin/ap stop
+```
+
+[Version 3](examples/minimal.yaml) shows all six modes with loopback
+defaults. Keep only the modes you need. Read the [migration and setup
+guide](docs/README.md#migrate-to-version-3) before enabling credentials.
+Init generates missing local authentication and scoped TLS material.
+Use `--keyring` for generated daemon secrets on an unlocked Linux
+Secret Service. File, environment, keyring, AWS and GCP references remain
+available for host secrets. No system trust store changes are needed.
+
+Keep the operator directory and original YAML private. Distribute only
+the assigned client files. Provisioned clients can use `ap psql staging`,
+`ap kubectl staging get pods`, `ap git`, `ap gh` and `ap gcloud`.
+PostgreSQL uses a local password and verified upstream TLS. Kubernetes
+uses local mutual TLS and explicit upstream RBAC. GitHub and Google
+Cloud use separate authenticated HTTPS interception listeners. MCP uses
+a local bearer token. HTTP tunnels have no injected identity.
+
 ## Run several listeners together
 
 One foreground process serves one trust boundary. Enable any combination of

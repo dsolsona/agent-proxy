@@ -84,7 +84,7 @@ func TestStartupRollback(t *testing.T) {
 			}
 			return net.Listen(network, addr)
 		}
-		if err := run(t.Context(), c[:3], slog.New(slog.NewTextHandler(&logs, nil)), listen, nil); err == nil || strings.Contains(logs.String(), "ready") || strings.Contains(logs.String(), "allow") {
+		if err := supervise(t.Context(), c[:3], slog.New(slog.NewTextHandler(&logs, nil)), listen, nil, nil); err == nil || strings.Contains(logs.String(), "ready") || strings.Contains(logs.String(), "allow") {
 			t.Fatal(err, logs.String())
 		}
 		if occupied != nil {
@@ -112,7 +112,7 @@ func TestCancelDuringBind(t *testing.T) {
 		cancel()
 		return l, nil
 	}
-	if err := run(ctx, modes, slog.New(slog.NewTextHandler(&logs, nil)), listen, nil); err != nil || strings.Contains(logs.String(), "ready") {
+	if err := supervise(ctx, modes, slog.New(slog.NewTextHandler(&logs, nil)), listen, nil, nil); err != nil || strings.Contains(logs.String(), "ready") {
 		t.Fatal(err, logs.String())
 	}
 	rebind(t, modes[0].Listen)
@@ -130,7 +130,7 @@ func TestShutdown(t *testing.T) {
 			return l, e
 		}
 		done := make(chan error, 1)
-		go func() { done <- run(ctx, modes, slog.Default(), listen, nil) }()
+		go func() { done <- supervise(ctx, modes, slog.Default(), listen, nil, nil) }()
 		l := <-bound
 		<-bound
 		if fail {
@@ -220,7 +220,9 @@ func (l readyLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func TestAllListeners(t *testing.T) {
+func TestAllListeners(t *testing.T) { allListeners(t, nil, nil) }
+
+func allListeners(t *testing.T, prepare func(string) string, rotate func()) {
 	dir := t.TempDir()
 	issue := func(name, usage, san string) {
 		t.Helper()
@@ -324,6 +326,9 @@ github:
   repositories: [demo/project]
   permissions: {contents: read}
 `, ports[0].Listen, ports[1].Listen, ports[2].Listen, cluster.Listener.Addr(), ports[3].Listen, ports[6].Listen.Port(), ports[4].Listen, ports[5].Listen)
+	if prepare != nil {
+		yaml = prepare(yaml)
+	}
 	modes, err := config.ReadDaemon(strings.NewReader(yaml))
 	if err != nil {
 		t.Fatal(err)
@@ -333,12 +338,15 @@ github:
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, modes, slog.New(slog.NewJSONHandler(ready, nil)), net.Listen, grantTransport{t})
+		done <- supervise(ctx, modes, slog.New(slog.NewJSONHandler(ready, nil)), net.Listen, grantTransport{t}, nil)
 	}()
 	select {
 	case <-ready:
 	case err := <-done:
 		t.Fatal("startup", err)
+	}
+	if rotate != nil {
+		rotate()
 	}
 	request := func(i int, host, password string, want int) net.Conn {
 		t.Helper()

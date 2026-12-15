@@ -4,8 +4,10 @@ packages = [
 ]
 docker = true
 codex = true
+tern = true
 codex_auth = true
-github_auth = false
+# Copies the host gh token with its full permissions into new workers.
+github_auth = true
 
 [hooks]
 base = "base.sh"
