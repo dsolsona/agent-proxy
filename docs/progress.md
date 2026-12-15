@@ -100,4 +100,21 @@ git diff --check && git status -sb
 Local priority checks complete. No live accounts, external clusters, paid
 services or laptop changes. Do not run make smoke for local-only work because
 it contacts example.com. Future live cloud validation needs explicit permission
-and an isolated least-privilege identity. No publishing authorized.
+and an isolated least-privilege identity. Publication of the GitHub feature branch and PR only is authorized.
+
+## GitHub A — client discovery
+
+Started at origin/main 2883b45 including bd5ef4d and f245a45. Baseline make
+check and pinned guidelines ran on Go 1.27.5. The missing test-github target
+failed first. make test-github now packages Git 2.43.0 and gh 2.45.0 with
+local libraries in an unprivileged offline Linux container. Without launchers
+the write and API commands fail. make check and git diff --check passed.
+
+A disposable TLS CONNECT probe with HTTPS_PROXY, SSL_CERT_FILE and placeholder
+GH_TOKEN saw GET api.github.com /repos/{owner}/{repo} and POST /graphql for
+IssueList, IssueByNumber, PullRequestList and PullRequestByNumber. Explicit
+PR creation used RepositoryInfo (including parent and default branch),
+PullRequestForBranch and PullRequestCreate. No viewer lookup. Documents
+recorded without variables. The probe was for discovery only. Full Git CGI,
+authenticated denials and write assertions follow with the gateway.
+Next run go test ./internal/config ./internal/secrets.

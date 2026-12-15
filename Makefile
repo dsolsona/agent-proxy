@@ -35,3 +35,7 @@ test-postgres: build
 .PHONY: test-mcp
 test-mcp: build
 	bash integration/mcp.sh
+
+.PHONY: test-github
+test-github: build
+	bash integration/github/run.sh
