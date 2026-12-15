@@ -531,3 +531,32 @@ Go 1.27.5, Docker 29.10.2, kind 0.33.0, kubectl 1.37.4 and psql 16.16.
 Removed the restored image. No containers, images, volumes or agent-proxy
 processes remained. Guest build caches may persist. No public smoke, live
 providers, real keyring, worker login or GitHub publication used in review.
+
+## PR 3 final guest verification
+
+With public fixture downloads authorized, reran the previously blocked
+checks against 7515f7d in order with disposable client state and synthetic
+credentials. All three standard targets passed on the first attempt.
+
+- `make test-kube` pulled kindest/node:v1.37.0 and verified client
+  certificate enforcement, discovery, pod listing, RBAC denial despite
+  caller impersonation, watch, logs and WebSocket exec (etcd 3.7.0).
+- `(umask 022 && make test-postgres)` pulled postgres:16. Stock psql
+  returned `reader|t` and `LATIN1|integration`. Both control 403s were
+  expected. Secret recovery, wrong CA and role denials, active disconnect,
+  port reuse, shutdown and log checks passed.
+- `make test-mcp` ran the unmodified Docker build and SDK fixture.
+  Listing, calls and denials passed across two backends. Pydantic warned
+  about an unresolved lifespan annotation during startup. Both servers
+  started and shut down successfully.
+
+No code regression was confirmed. These runs supersede the missing-image
+blockers and the earlier MCP build substitution. Removed the three fixture
+images and empty kind network. No containers, volumes, images or running
+agent-proxy remained. Only default Docker networks remained. Build caches
+may persist. Live provider and real keyring compatibility remain unverified.
+
+Final `make check` (including all seven examples and vet),
+`go test -race -count=1 -timeout 45s ./...`, `git diff --check` and
+`git diff 4e3c362 --check` passed. Next step is operator publication of
+codex/ap-unified to update PR 3. No push was performed by the reviewer.
