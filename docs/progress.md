@@ -87,6 +87,16 @@ including for admin and watch commands. make check and git diff --check passed.
 Existing cloud and Kubernetes configs require the new local credentials.
 See README for provisioning and rotation. No private keys are embedded.
 
+## Operator documentation and client skill
+
+The [operator guide](README.md) covers all six modes.
+[Agent setup](agents.md) installs the optional shared client skill. The
+documentation branch passed make check, local link and shell syntax checks,
+certificate generation, skill validation and both installs in a temporary
+home. Native skill discovery in fresh Codex and Claude Code sessions remains
+unverified. Try the listener-listing prompt in the agent guide with an
+assigned control token.
+
 ## Previous worker verification sequence
 
 Repeat the standalone acceptance suite from the repository root with guest Docker

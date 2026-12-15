@@ -1,0 +1,75 @@
+# Operator guide
+
+[Quickstart](../README.md) · [Agent setup](agents.md) · [Development](development.md)
+
+## Run a gateway
+
+Run commands from the repository root. `make build` produces two programs.
+The operator runs `bin/agent-proxy`. The client uses `bin/ap` for gcloud, Git, gh
+and database control. Other clients connect with their usual tools.
+
+Start by copying the closest [example](../examples/) into a private directory.
+For the HTTP example the complete sequence is
+
+```sh
+umask 077
+mkdir -p .local
+cp -n examples/local.yaml .local/web.yaml
+# Edit .local/web.yaml before starting the process.
+bin/agent-proxy check -config .local/web.yaml
+bin/agent-proxy serve -config .local/web.yaml
+```
+
+`check` validates one YAML document offline. Unknown fields fail. It does
+not open secret files, bind sockets or verify upstream access. `serve`
+runs in the foreground. Stop with Ctrl-C and restart after policy edits.
+Both commands default to `config.yaml`. Relative paths resolve from the
+process working directory, even if the YAML lives elsewhere.
+
+## Configure the listener
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Set to `1`. |
+| `worker` | Required label for audit logs. It provides no authentication. |
+| `listen` | Local IPv4 address and nonzero port. Avoid collisions between processes. |
+| `peer` | Exact source IPv4 address the listener accepts. Processes can share this address. |
+
+Add one mode section at the top level. The examples use these ports.
+
+| Section | Port | Client needs | Gateway keeps |
+| --- | --- | --- | --- |
+| [http](http.md) | 3128 | Proxy URL | Destination policy |
+| [cloud](gcloud.md) | 3130 | Public CA, local password and ap | TLS key and cloud identity |
+| [kube](kubernetes.md) | 3131 | Generated kubeconfig, client key pair and gateway certificate | Service account, cluster CA and gateway key |
+| [postgres](postgresql.md) | 3132 | ap, control token and local database password | Upstream password and database CA |
+| [mcp](mcp.md) | 3133 | Endpoint and local bearer token | Tool assignments and backend access |
+| [github](github.md) | 3134 | ap, public CA and local CONNECT password | App signing key, installation tokens and TLS key |
+
+## Decide where to run it
+
+For a first test, use a trusted local account and disposable credentials.
+All authenticated modes require both `listen` and `peer` on `127.0.0.1`.
+HTTP can also use a private IPv4 address. The guest's loopback and the
+host's loopback are separate. A VM needs a separately secured connection
+to those listeners, including any PostgreSQL data ports. This project does
+not create that connection or change firewall rules.
+
+Use one policy per trust boundary. Protect gateway files and processes from
+the agent. Share only the client material in the table. Restrict direct
+access to backends, use the narrowest upstream role available and rotate
+local secrets between clients. Keep private files out of Git. Ignoring
+`.local/` prevents accidental commits but does not restrict file access.
+
+## When a request fails
+
+| Symptom | First check |
+| --- | --- |
+| `dedicated loopback listener required` | Use `127.0.0.1` for both addresses and remove other mode sections. |
+| Config passes but startup fails | Check port ownership, working directory, file permissions and certificate names. |
+| Connection refused | Check that the gateway is running in the expected network namespace and that its port matches the client. |
+| Denied request | Match the audit event to the requested operation and check the local credential and upstream role. |
+| Successful connection but access is too broad | Check direct routes, inherited credentials and upstream permissions. Stop the gateway while investigating. |
+
+An allow event records a policy decision. It does not guarantee a successful
+upstream response. Protect stderr logs, which may contain requested hostnames.

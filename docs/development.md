@@ -1,0 +1,62 @@
+# Developing agent-proxy
+
+[Operator guide](README.md) · [Contributor instructions](../AGENTS.md) · [Handoff](progress.md)
+
+## Verify changes
+
+Use Linux, Go 1.27.1 or newer, Make and a C toolchain for the race detector.
+Run `make fmt` after Go edits. Run `make check` to build both binaries, run
+race tests, check formatting, run vet and validate every example. Initial
+module downloads may need network access.
+
+Run these optional targets sequentially. Leave their ports free. Docker
+fixtures may pull images and download packages. Prefer a disposable environment.
+
+| Target | Requires | What it exercises |
+| --- | --- | --- |
+| `make smoke` | curl and the running HTTP example | Denied HTTP and live HTTPS to example.com |
+| `make test-cloud` | OpenSSL and gcloud | Local fake APIs, TLS and the stock CLI |
+| `make test-kube` | Docker, kind, kubectl, curl and OpenSSL | Disposable cluster, discovery, RBAC, watch and exec |
+| `make test-postgres` | Docker, OpenSSL and psql | TLS database, listener lifecycle and role checks |
+| `make test-mcp` | Docker | SDK discovery and calls across two backends |
+| `make test-github` | [Linux fixture prerequisites](github.md#try-the-offline-fixture-first) | Git smart HTTPS, issues and pull requests against synthetic services |
+
+## Optional Firecracker worker with microvm-helper
+
+The separate [microvm-helper](https://github.com/dsolsona/microvm-helper) repository provisions disposable Linux
+workers. With the two repositories checked out side by side, read
+`../microvm-helper/README.md` for host prerequisites and installation.
+The gateway itself needs no VM.
+
+The [development profile](../.microvm.d/config.toml) requests 4 vCPUs,
+8 GiB RAM, a 40 GiB sparse disk and Docker inside the guest. Review the
+profile, guest hooks and [initial task](../.microvm.d/task.md) before launch.
+The task starts autonomous development. Codex runs without command approvals
+inside the VM. The helper can copy the operator's credentials. Check
+`codex_auth` and `github_auth` in the resolved config. For a credential
+isolation test, disable credential transfer and use a fresh client environment.
+
+Run from the agent-proxy checkout. Pick an unused worker name.
+
+```sh
+microvm check
+microvm config
+microvm base
+microvm base info
+microvm run proxy-dev --prompt "$(cat .microvm.d/task.md)"
+```
+
+The helper reuses compatible bases. Use `microvm base --rebuild` after
+changing the [base hook](../.microvm.d/base.sh). A profile with `tern = true`
+needs Stencil Tern on the laptop. Other Codex profiles use guest tmux.
+Pass the task as an argument so SSH retains interactive stdin.
+
+- Reconnect with `microvm codex proxy-dev`. If guest tmux rejects xterm-kitty,
+  run `TERM=xterm-256color microvm codex proxy-dev` in a terminal.
+- A worker has its own source snapshot and branch. New host edits, login
+  settings and terminal preferences do not update an existing worker.
+- Close guest tasks before `microvm collect proxy-dev`. Review the collected
+  Git bundle and changes before integrating them. Stop with `microvm stop proxy-dev`.
+
+Running the development profile does not route guest egress through agent-proxy.
+See [network boundaries](README.md#decide-where-to-run-it).
