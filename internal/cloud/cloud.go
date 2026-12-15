@@ -4,7 +4,10 @@ package cloud
 import (
 	"bufio"
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -23,10 +26,11 @@ import (
 var services = []string{"compute.googleapis.com", "storage.googleapis.com", "cloudresourcemanager.googleapis.com", "servicenetworking.googleapis.com"}
 
 type gateway struct {
-	cert        tls.Certificate
-	credentials config.Cloud
-	transport   *http.Transport
-	log         *slog.Logger
+	authorization string
+	cert          tls.Certificate
+	credentials   config.Cloud
+	transport     *http.Transport
+	log           *slog.Logger
 }
 
 func New(c config.Cloud, log *slog.Logger) (http.Handler, error) {
@@ -39,7 +43,12 @@ func New(c config.Cloud, log *slog.Logger) (http.Handler, error) {
 			return nil, errors.New("missing cloud certificate name")
 		}
 	}
-	return &gateway{cert, c, &http.Transport{DialContext: dial, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: time.Minute, IdleConnTimeout: time.Minute}, log}, nil
+	password, err := ClientPassword(c.Password)
+	if err != nil {
+		return nil, err
+	}
+	auth := "Basic " + base64.StdEncoding.EncodeToString([]byte("ap:"+password))
+	return &gateway{authorization: auth, cert: cert, credentials: c, transport: &http.Transport{DialContext: dial, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: time.Minute, IdleConnTimeout: time.Minute}, log: log}, nil
 }
 
 func dial(ctx context.Context, _, addr string) (net.Conn, error) {
@@ -62,6 +71,13 @@ func dial(ctx context.Context, _, addr string) (net.Conn, error) {
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	headers := r.Header.Values("Proxy-Authorization")
+	if len(headers) != 1 || subtle.ConstantTimeCompare([]byte(headers[0]), []byte(g.authorization)) != 1 {
+		g.log.Warn("deny", "reason", "client")
+		w.Header().Set("Proxy-Authenticate", `Basic realm="agent-proxy"`)
+		w.WriteHeader(http.StatusProxyAuthRequired)
+		return
+	}
 	for _, name := range services {
 		if r.Method == "CONNECT" && r.RequestURI == name+":443" && r.Host == r.RequestURI && r.ContentLength == 0 && len(r.TransferEncoding) == 0 {
 			g.tunnel(w, r, name)
@@ -155,7 +171,7 @@ func (g *gateway) forward(ctx context.Context, w io.Writer, r *http.Request, nam
 		return 502
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {
 		return 403
 	}
 	g.log.Info("allow", "service", name)
@@ -176,4 +192,15 @@ func credential(ctx context.Context, c config.Cloud) ([]byte, error) {
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.Stderr = io.Discard
 	return cmd.Output()
+}
+
+// ClientPassword reads the dedicated local CONNECT password shared with ap.
+func ClientPassword(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	password := strings.TrimSpace(string(data))
+	decoded, parseErr := hex.DecodeString(password)
+	if err != nil || parseErr != nil || len(decoded) != 32 {
+		return "", errors.New("cloud proxy password requires 32 hex-encoded bytes")
+	}
+	return password, nil
 }

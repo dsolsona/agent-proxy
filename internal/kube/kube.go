@@ -83,7 +83,7 @@ func New(c config.Config, l *slog.Logger) (http.Handler, error) {
 				pr.Out.Header.Set("Authorization", "Bearer "+token)
 			},
 			ModifyResponse: func(resp *http.Response) error {
-				if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+				if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {
 					return errors.New("redirect denied")
 				}
 				l.Info("cluster response", "status", resp.StatusCode)

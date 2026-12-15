@@ -30,6 +30,13 @@ func TestCloud(t *testing.T) {
 	if err := os.WriteFile(c.Token, []byte("synthetic"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	c.Password = dir + "/password"
+	if _, err := New(c, slog.Default()); err == nil {
+		t.Fatal("missing password accepted")
+	}
+	if err := os.WriteFile(c.Password, []byte(strings.Repeat("ab", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var logs bytes.Buffer
 	h, err := New(c, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
@@ -40,10 +47,15 @@ func TestCloud(t *testing.T) {
 	roots.AddCert(g.cert.Leaf)
 	var seen sync.Map
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer synthetic" || r.Header.Get("Cookie") != "" || r.TLS.ServerName != r.Host {
+		if r.Header.Get("Proxy-Authorization") != "" || r.Header.Get("Authorization") != "Bearer synthetic" || r.Header.Get("Cookie") != "" || r.TLS.ServerName != r.Host {
 			t.Error("identity mismatch")
 		}
 		seen.Store(r.Host, true)
+		if r.URL.Path == "/conditional" && r.Header.Get("If-None-Match") == `"tag"` {
+			w.Header().Set("ETag", `"tag"`)
+			w.WriteHeader(304)
+			return
+		}
 		if r.URL.Path == "/redirect" {
 			http.Redirect(w, r, "https://denied.invalid", 302)
 			return
@@ -76,6 +88,14 @@ func TestCloud(t *testing.T) {
 	client := func(sni string) *http.Client {
 		return &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: sni}}}
 	}
+	for _, user := range []*url.Userinfo{nil, url.UserPassword("ap", "invalid")} {
+		u.User = user
+		if res, err := client("").Get("https://" + services[0]); err == nil {
+			res.Body.Close()
+			t.Error("unauthenticated CONNECT accepted")
+		}
+	}
+	u.User = url.UserPassword("ap", strings.Repeat("ab", 32))
 	for _, name := range []string{"iamcredentials.googleapis.com", "unknown.invalid", "oauth2.googleapis.com"} {
 		if _, err := client("").Get("https://" + name); err == nil {
 			t.Fatal(name)
@@ -85,10 +105,11 @@ func TestCloud(t *testing.T) {
 	if _, err := client(services[1]).Get(base); err == nil {
 		t.Fatal("SNI")
 	}
-	for _, path := range []string{"/wrong", "/redirect", "/?access_token=secret", "/stream"} {
+	for _, path := range []string{"/conditional", "/wrong", "/redirect", "/?access_token=secret", "/stream"} {
 		r, _ := http.NewRequest("GET", base+path, nil)
 		r.Header.Set("Authorization", "Bearer caller")
 		r.Header.Set("Cookie", "caller")
+		r.Header.Set("If-None-Match", `"tag"`)
 		if path == "/wrong" {
 			r.Host = services[1]
 		}
@@ -98,7 +119,11 @@ func TestCloud(t *testing.T) {
 		}
 		n, err := io.Copy(io.Discard, res.Body)
 		res.Body.Close()
-		if path == "/stream" {
+		if path == "/conditional" {
+			if res.StatusCode != 304 || res.Header.Get("ETag") != `"tag"` || n != 0 {
+				t.Errorf("conditional status %d", res.StatusCode)
+			}
+		} else if path == "/stream" {
 			if err != nil || n != 2<<20 {
 				t.Fatal(n, err)
 			}
@@ -110,7 +135,7 @@ func TestCloud(t *testing.T) {
 		seen.Clear()
 		for _, args := range []string{"compute instances list", "storage buckets list", "services vpc-peerings list --network=test"} {
 			cmd := exec.CommandContext(t.Context(), "../../bin/ap", strings.Fields("gcloud "+args+" --project=agent-proxy-test --format=json")...)
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "AP_CONFIG=" + dir + "/sdk", "AP_CA=" + c.Cert, "AP_PROXY=" + proxy.URL}
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "AP_CONFIG=" + dir + "/sdk", "AP_CA=" + c.Cert, "AP_CLOUD_PASSWORD=" + c.Password, "AP_PROXY=" + proxy.URL}
 			out, err := cmd.CombinedOutput()
 			if err != nil || !bytes.Contains(out, []byte("fixture")) {
 				t.Fatalf("%s: %v %s %s", args, err, out, logs.String())
@@ -122,7 +147,7 @@ func TestCloud(t *testing.T) {
 			}
 		}
 	}
-	for _, secret := range []string{"synthetic", "caller", "secret", "/stream"} {
+	for _, secret := range []string{g.authorization, strings.Repeat("ab", 32), "synthetic", "caller", "secret", "/stream"} {
 		if strings.Contains(logs.String(), secret) {
 			t.Fatal("log leak")
 		}

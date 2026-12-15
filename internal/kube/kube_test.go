@@ -17,6 +17,11 @@ func TestIdentity(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer host" || r.Header.Get("Impersonate-User") != "" || r.Header.Get("X-Remote-User") != "" || r.Header.Get("Cookie") != "" {
 			t.Error("caller identity crossed gateway")
 		}
+		if r.Header.Get("If-None-Match") == `"tag"` {
+			w.Header().Set("ETag", `"tag"`)
+			w.WriteHeader(304)
+			return
+		}
 		if r.URL.Path == "/redirect" {
 			http.Redirect(w, r, "https://example.invalid", 302)
 			return
@@ -37,9 +42,12 @@ func TestIdentity(t *testing.T) {
 	if Write(&out, c) != nil || strings.Contains(out.String(), d) {
 		t.Fatal("host state exposed")
 	}
-	for _, code := range []int{502, 204, 403, 502} {
+	for _, code := range []int{502, 204, 304, 403, 502} {
 		req := httptest.NewRequest("GET", "/", nil)
 		req.Host = c.Listen.String()
+		if code == 304 {
+			req.Header.Set("If-None-Match", `"tag"`)
+		}
 		if code == 403 {
 			req.Host = "unexpected"
 		}
@@ -51,6 +59,9 @@ func TestIdentity(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
+		if code == 304 && w.Header().Get("ETag") != `"tag"` {
+			t.Error("missing validator")
+		}
 		if w.Code != code {
 			t.Fatal(w.Code)
 		}

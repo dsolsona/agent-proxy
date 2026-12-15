@@ -3,6 +3,7 @@ worker: local
 listen: 127.0.0.1:3130
 peer: 127.0.0.1
 cloud:
+  password: .local/cloud-client
   cert: .local/cloud.pem
   key: .local/cloud.key
   token: .local/token

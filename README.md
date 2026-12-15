@@ -115,7 +115,11 @@ Run `make test-cloud` with OpenSSL and gcloud installed for a self-contained
 loopback experiment. Tests create temporary trust material. The separate
 `examples/cloud.yaml` listener requires a host-only TLS key and certificate
 covering compute, storage, cloudresourcemanager and servicenetworking under
-googleapis.com. Trust only its public CA in the client. Use a private host
+googleapis.com. Trust only its public CA in the client. Set a unique local
+proxy password per listener and give a copy to the assigned client. Generate
+it with `(umask 077; openssl rand -hex 32 >.local/cloud-client)`. Restart on
+rotation. The file named by `AP_CLOUD_PASSWORD` is a local credential.
+Keep it separate from the upstream identity. Use a private host
 token file replaced atomically or replace `token` with `refresh: /absolute/helper`.
 This trusted executable must select a dedicated least-privilege identity itself
 and emit a current access token on stdout per request. It receives only PATH.
@@ -124,12 +128,15 @@ Never share the host filesystem with an untrusted client.
 ```sh
 bin/agent-proxy serve -config examples/cloud.yaml
 # In a separate client shell with a fresh SDK directory
-AP_CA=/path/to/ca.pem AP_CONFIG="$(mktemp -d)" AP_PROXY=http://127.0.0.1:3130 \
+AP_CLOUD_PASSWORD=.local/cloud-client AP_CA=/path/to/ca.pem AP_CONFIG="$(mktemp -d)" AP_PROXY=http://127.0.0.1:3130 \
   bin/ap gcloud compute instances list --project=agent-proxy-test --format=json
 ```
 
-Anyone with listener access can exercise the identity's GET and HEAD permissions
-across these four services. Isolate the listener. This is HTTP/1.1 with one
+The gateway requires proxy Basic authentication on CONNECT. The SDK receives
+the local password in its environment and sends it over cleartext loopback.
+Protect the client account and local port, including during restarts. Anyone
+holding that password can exercise the identity's GET and HEAD permissions
+across these four services. This is HTTP/1.1 with one
 request per tunnel. No uploads, redirects, gRPC, gsutil or general SDK support.
 The wrapper sets defaults and execs the CLI. Client flags can bypass defaults.
 

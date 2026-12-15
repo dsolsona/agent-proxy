@@ -30,7 +30,7 @@ type Kube struct {
 	Server             netip.AddrPort
 }
 
-type Cloud struct{ Cert, Key, Token, Refresh string }
+type Cloud struct{ Cert, Key, Token, Refresh, Password string }
 
 type Policy struct {
 	Mode        string
@@ -84,8 +84,8 @@ func Read(r io.Reader) (Config, error) {
 			}
 			return c, nil
 		}
-		if c.Cloud.Cert == "" || c.Cloud.Key == "" || (c.Cloud.Token == "") == (c.Cloud.Refresh == "") || c.Cloud.Refresh != "" && !filepath.IsAbs(c.Cloud.Refresh) {
-			return Config{}, errors.New("cloud requires cert, key and exactly one token file or absolute refresh program")
+		if c.Cloud.Password == "" || c.Cloud.Password == c.Cloud.Token || c.Cloud.Password == c.Cloud.Key || c.Cloud.Cert == "" || c.Cloud.Key == "" || (c.Cloud.Token == "") == (c.Cloud.Refresh == "") || c.Cloud.Refresh != "" && !filepath.IsAbs(c.Cloud.Refresh) {
+			return Config{}, errors.New("cloud requires cert, key, a separate client password and exactly one token file or absolute refresh program")
 		}
 		return c, nil
 	}

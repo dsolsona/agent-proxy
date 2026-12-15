@@ -66,8 +66,16 @@ secret names. make check, git diff --check and make test-postgres passed
 with file and environment secrets, LATIN1 and application name propagation,
 unsupported encoding denial, and stale reconnect denial. The fixture uses
 tmpfs and removes its own container. The three pre-existing dangling volumes
-were unchanged and ownership is unverified. Next run make test-cloud with
-mandatory client authentication and conditional response checks.
+were unchanged and ownership is unverified.
+
+## Review fixes — cloud and conditional responses
+
+The initial regression tests accepted missing and wrong proxy passwords and
+returned 403 (cloud) or 502 (Kubernetes) for 304. make check, git diff --check
+and make test-cloud passed after requiring a separate CONNECT password and
+preserving 304 with ETag on both paths. All three stock commands used the
+local SDK proxy settings. Rotate the new password per listener. No public
+upstream exercised. Next run make test-kube with client certificates.
 
 ## Next action
 
