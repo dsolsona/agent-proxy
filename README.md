@@ -1,17 +1,17 @@
 # agent-proxy
 
-A standalone local gateway for AI agents. The first implementation
-forwards HTTP and tunnels HTTPS with CONNECT. It runs one listener per process,
-with one YAML policy and an exact IPv4 peer check. It runs in the foreground
-and writes JSON decision logs to stderr.
+A standalone local gateway for AI agents. Each process has one YAML policy
+and a primary listener. Choose ordinary HTTP/CONNECT, scoped gcloud, Kubernetes,
+PostgreSQL control or MCP. The gateway runs in the foreground with JSON
+decision logs on stderr. PostgreSQL control also manages local data ports.
 
-**Status** — Development preview. Use the loopback example for evaluation.
-The loopback example passed live HTTP and HTTPS checks. Cloud
-authentication, kubectl, databases and MCP are planned in [the roadmap](docs/roadmap.md).
+**Status** — Development preview. All five modes have local checks. Cloud
+tests use synthetic identities and fake services. Read the
+[handoff](docs/progress.md) for evidence and [roadmap](docs/roadmap.md) for scope.
 
 ## Try it
 
-Use Go 1.27.1 or newer. The race detector requires a supported platform and C
+Use Go 1.27.1 or newer and OpenSSL on Linux. The race detector requires a supported platform and C
 toolchain. From this directory run
 
 ```sh
@@ -80,8 +80,8 @@ For a private network, restrict access to the listener at the host firewall.
 ## Development
 
 `make fmt` formats Go files. `make check` builds, runs race tests, checks
-formatting, runs vet and validates the example. Tests use in-memory connections
-and a fake resolver. They require no live services. See [AGENTS.md](AGENTS.md)
+formatting, runs vet and validates every example. Tests use in-memory connections,
+loopback fixtures and a fake resolver. They require no external services. See [AGENTS.md](AGENTS.md)
 for development conventions.
 
 ### Optional development VM
@@ -108,3 +108,147 @@ To prepare a fresh base, run `microvm config` and `microvm base --rebuild`.
 Use `microvm base info` to inspect the selected image. The helper shares bases
 by environment settings. Changes to base.sh alone do not invalidate the cache.
 Worker setup runs on the current checkout and needs network access for Go modules.
+
+### Scoped gcloud preview
+
+Run `make test-cloud` with OpenSSL and gcloud installed for a self-contained
+loopback experiment. Tests create temporary trust material. The separate
+`examples/cloud.yaml` listener requires a host-only TLS key and certificate
+covering compute, storage, cloudresourcemanager and servicenetworking under
+googleapis.com. Trust only its public CA in the client. Set a unique local
+proxy password per listener and give a copy to the assigned client. Generate
+it with `(umask 077; openssl rand -hex 32 >.local/cloud-client)`. Restart on
+rotation. The file named by `AP_CLOUD_PASSWORD` is a local credential.
+Keep it separate from the upstream identity. Use a private host
+token file replaced atomically or replace `token` with `refresh: /absolute/helper`.
+This trusted executable must select a dedicated least-privilege identity itself
+and emit a current access token on stdout per request. It receives only PATH.
+Never share the host filesystem with an untrusted client.
+
+```sh
+bin/agent-proxy serve -config examples/cloud.yaml
+# In a separate client shell with a fresh SDK directory
+AP_CLOUD_PASSWORD=.local/cloud-client AP_CA=/path/to/ca.pem AP_CONFIG="$(mktemp -d)" AP_PROXY=http://127.0.0.1:3130 \
+  bin/ap gcloud compute instances list --project=agent-proxy-test --format=json
+```
+
+The gateway requires proxy Basic authentication on CONNECT. The SDK receives
+the local password in its environment and sends it over cleartext loopback.
+Protect the client account and local port, including during restarts. Anyone
+holding that password can exercise the identity's GET and HEAD permissions
+across these four services. This is HTTP/1.1 with one
+request per tunnel. No uploads, redirects, gRPC, gsutil or general SDK support.
+The wrapper sets defaults and execs the CLI. Client flags can bypass defaults.
+
+### Kubernetes
+
+Use one process and one dedicated local client certificate per named context.
+Set the exact cluster API IPv4 and port, cluster CA file and rotating service
+account token in a copy of `examples/kube.yaml`. The cluster certificate must
+cover the configured IP. Restrict the account with Kubernetes RBAC.
+
+Local connections require mutual TLS. For the staging example, create the
+following disposable pair on the gateway host in a private directory.
+
+```sh
+umask 077
+mkdir -p .local
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
+  -subj /CN=gateway -addext subjectAltName=IP:127.0.0.1 -addext extendedKeyUsage=serverAuth \
+  -keyout .local/gateway.key -out .local/gateway.pem
+```
+
+On the client, in the private directory where the generated kubeconfig will
+live, create a separate key and certificate.
+
+```sh
+umask 077
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
+  -subj /CN=staging -addext basicConstraints=CA:FALSE -addext extendedKeyUsage=clientAuth \
+  -keyout staging.key -out staging.pem
+```
+
+Exchange only public certificates over a trusted channel. Install the client's
+`staging.pem` as `.local/staging.pem` on the host. Install the gateway's
+`.local/gateway.pem` as `staging-gateway.pem` beside the client's key.
+On the gateway host run
+
+```sh
+bin/agent-proxy kubeconfig -config config.yaml > client.yaml
+bin/agent-proxy serve -config config.yaml
+```
+
+Copy `client.yaml` to that private client directory and run
+`kubectl --kubeconfig client.yaml api-resources`. The generated file contains
+relative file references only. Replace `staging` in client filenames when
+changing context names. Rotate both pairs before expiry and restart to load
+new certificates. The gateway checks the exact client certificate, rebuilds
+headers, verifies cluster TLS and rejects redirects. Streaming covers watches,
+logs and v5 WebSocket exec. Legacy SPDY and port forwarding are unsupported.
+`make test-kube` uses curl and a temporary kind cluster with temporary exec
+rights, keys, home directory and caches.
+
+### PostgreSQL
+
+Run `make test-postgres` with Docker, openssl and psql for a disposable TLS
+database. One process serves one authenticated client policy. Use separate
+ports and independent random secrets per client. For a copy of
+`examples/postgres.yaml`, provision the host CA and upstream password file,
+then create the two local secrets and share only those with the client.
+
+```sh
+umask 077
+mkdir -p .local
+openssl rand -hex 32 >.local/control
+openssl rand -hex 32 >.local/client-password
+bin/agent-proxy serve -config config.yaml
+# Separate client shell
+export AP_CONTROL=127.0.0.1:3132 AP_TOKEN=.local/control
+port=$(bin/ap connect staging)
+bin/ap connections
+PGPASSWORD="$(cat .local/client-password)" psql "host=127.0.0.1 port=$port user=reader dbname=app sslmode=disable"
+bin/ap disconnect staging
+```
+
+The client password travels in cleartext on trusted loopback. Protect local
+ports from other users, including during restarts. Use standard protocol 3.0.
+No cancel channel. Disconnect closes sockets, which may leave a running query
+until PostgreSQL detects the disconnect. Set server-side statement limits.
+pgx handles verified TLS and upstream authentication. Set the exact IPv4
+certificate SAN. Run the host without PG-prefixed environment variables.
+The host reads `secret` on each authenticated session or accepts `env: DB_PASSWORD`
+instead. The checker rejects PG-prefixed secret names. The gateway forwards
+printable application names up to 63 bytes and accepts UTF8, UTF-8 and LATIN1
+client encodings. Other startup options and encodings are rejected.
+
+Set `port` explicitly for stable endpoints across policy edits. Otherwise the
+checker assigns one port per resource in sorted name order from `first` through
+`last`, skipping configured ports and the control port. These assignments
+survive disconnect, expiry and restart with an unchanged policy. A busy port
+fails closed. When changing assignments, stop reconnecting clients and rotate
+the local password before restarting the gateway.
+`always: true` opens on startup and exempts a listener from expiry until
+explicit disconnect. Otherwise `idle` defaults to 15m after the last socket
+closes. Bare disconnect requires exactly one listener. The database role
+enforces SQL permissions. Use a dedicated role without elevated memberships.
+
+### MCP
+
+Run `make test-mcp` with guest Docker to exercise a Python SDK client and two
+disposable FastMCP servers on loopback ports 3133, 8101 and 8102. To serve
+your own local tools, edit a copy of `examples/mcp.yaml`, create a private
+random client token with `openssl rand -hex 32` and point `token` at its file.
+Start the gateway with `bin/agent-proxy serve -config config.yaml`. Configure
+the assigned client with HTTP endpoint `http://127.0.0.1:3133/mcp` and
+`Authorization: Bearer <client-token>`. Keep the backends inaccessible to
+untrusted clients. This preview assumes trusted local backend processes.
+
+The gateway supports stateless Streamable HTTP with JSON responses for
+[MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports).
+It handles initialization and [tool operations](https://modelcontextprotocol.io/specification/2025-06-18/server/tools).
+Other methods, browser origins, SSE and stateful sessions are unsupported.
+Each call rechecks the exact assignment and the backend catalog. For example,
+`notes__lookup` maps only to `lookup` on `notes`. The gateway walks up to 32
+pages per backend and returns 32 names per page. Listings are rebuilt per
+request and can change between pages. Treat tool descriptions and results
+as untrusted. Argument validation and tool effects belong to the backend.

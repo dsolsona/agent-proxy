@@ -1,0 +1,17 @@
+version: 1
+worker: local
+listen: 127.0.0.1:3132
+peer: 127.0.0.1
+postgres:
+  control: .local/control
+  password: .local/client-password
+  # Reserve one port per resource. Use explicit resource ports across policy edits.
+  first: 15432
+  last: 15439
+  resources:
+    staging:
+      server: 127.0.0.1:5432
+      ca: .local/postgres.pem
+      role: reader
+      database: app
+      secret: .local/upstream

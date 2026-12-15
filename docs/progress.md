@@ -1,42 +1,103 @@
 # Development handoff
 
-Read this alongside the roadmap. Replace the current checkpoint after each
-slice. Keep the next action specific enough for a fresh session to execute.
+Baseline 522c14a on codex/agent-proxy was clean. Prior HTTP/HTTPS curl smoke
+passed on the laptop (009abf3). Worker baseline make check, docker info
+(29.10.2), go version (1.27.5), isolated gcloud version (595.0.0), kubectl
+version --client (1.37.4), kind version (0.33.0), psql --version (16.16)
+and pinned Go guidelines ran. Docker pulled postgres:16 and kind created
+ap-test with a Ready node. No laptop integration required.
 
-## Current checkpoint
+## Cloud
 
-The standalone HTTP gateway works. The development VM is optional. No cloud
-proxy, ap wrapper, Kubernetes, PostgreSQL or MCP implementation exists yet.
+make check, git diff --check and make test-cloud passed. Stock Compute instances
+list, Storage buckets list and services vpc-peerings list --network=test parsed
+local fixtures via one listener. Observed compute, storage, cloudresourcemanager
+and servicenetworking under googleapis.com. Race tests cover 2 MiB response,
+host helper rotation/failure, synthetic bearer replacement, redaction, service,
+SNI, authority, query credentials and redirect denials. No live IAM, real token
+refresh or public upstream tested. See README for transport and isolation limits.
 
-- Verified on the laptop with `make check` and the loopback example. Live curl
-  returned 403 for denied.invalid and 200 for HTTP example.com. HTTPS CONNECT
-  to example.com passed via `make smoke`. See commit 009abf3.
-- On 2026-12-15, `microvm base --rebuild` succeeded and `microvm base info`
-  confirmed the current 40 GiB generation. The seed verified Go 1.27.5,
-  Google Cloud SDK 595.0.0, kubectl 1.37.4, kind 0.33.0, psql 16.16,
-  Docker 29.10.2 and Codex 0.167.0. Go, kubectl and kind checksums passed.
-- The VM setup hook runs `go mod download`, `go mod verify` and `make check`.
-  The first worker launch and guest runtime checks are pending. The seed build
-  alone does not validate a worker.
-- At first launch run `docker info`, `go version`, `gcloud version`,
-  `kubectl version --client`, `kind version` and `psql --version`. Record
-  results here. In a fresh checkout use `git log` to identify the baseline.
+## Kubernetes
+
+kubectl --kubeconfig /tmp/ap-kind get nodes showed Ready. Removed ap-test.
+make test-kube passed on a fresh Docker kind v1.37.0 cluster with discovery,
+pod list, watch events, API logs, WebSocket etcd --version exec and forbidden
+secret reads under the configured service account despite caller impersonation.
+An overlapping trial collided on 3131 and CoreDNS readiness delayed cleanup.
+The script now varies the port, checks the process and uses an already running
+static pod. make check and git diff --check passed. No external cluster tested.
+
+## PostgreSQL
+
+make check, git diff --check and make test-postgres passed. Stock psql 16
+against Docker postgres:16 returned reader|t from current_user and pg_stat_ssl.
+Missing then restored secret, bad CA, local password, unassigned resource,
+invalid control token, startup options, role mismatch and SET ROLE denials
+were exercised. Disconnect cut a sleeping psql session. SIGTERM closed the
+reopened port. Race tests check concurrent idempotence, fixed and dynamic
+allocation, ambiguous disconnect, expiry after socket close and always-on.
+pgx handles negotiation and authentication. Local secrets require trusted
+loopback. No query cancellation or live secret provider verified.
+
+## MCP
+
+make check, git diff --check and make test-mcp passed. Python mcp 1.26.0 in
+guest Docker initialized, listed and called two namespaced lookup tools against
+two local FastMCP servers. Private and unknown-server calls failed. Go race
+tests cover pagination both ways, duplicate JSON keys, missing credentials,
+repeated cursors, removed tools and denied methods. The SDK emitted a Pydantic
+lifespan warning without failing. Stateless JSON subset only.
+
+## Final worker verification
+
+The complete sequence below passed again after adding a trusted-issuer,
+wrong-hostname cloud TLS test. An uncached
+`go test -race -count=1 -timeout 45s ./...` also passed including ordinary
+HTTP forwarding, CONNECT relay and denial tests. No worker public curl smoke.
+`docker ps -a`, `kind get clusters` and `ps -C agent-proxy` showed no remaining
+containers, clusters or gateway processes. Docker build caches remain local.
+
+## Review fixes — PostgreSQL
+
+Baseline b23ac95 passed make check. The new checks first failed on missing
+port reservations, invalid env names and dropped startup settings. The checker
+now assigns stable ports for an unchanged policy and rejects PG-prefixed
+secret names. make check, git diff --check and make test-postgres passed
+with file and environment secrets, LATIN1 and application name propagation,
+unsupported encoding denial, and stale reconnect denial. The fixture uses
+tmpfs and removes its own container. The three pre-existing dangling volumes
+were unchanged and ownership is unverified.
+
+## Review fixes — cloud and conditional responses
+
+The initial regression tests accepted missing and wrong proxy passwords and
+returned 403 (cloud) or 502 (Kubernetes) for 304. make check, git diff --check
+and make test-cloud passed after requiring a separate CONNECT password and
+preserving 304 with ETag on both paths. All three stock commands used the
+local SDK proxy settings. Rotate the new password per listener. No public
+upstream exercised.
+
+## Review fixes — Kubernetes
+
+The original generated kubeconfig failed the new HTTPS and file reference
+assertions. make test-kube passed with an assigned client certificate on
+kind, rejecting missing and unrelated certificates. Discovery, watch, logs,
+exec and the RBAC denial passed. HOME and XDG_CACHE_HOME are now disposable,
+including for admin and watch commands. make check and git diff --check passed.
+Existing cloud and Kubernetes configs require the new local credentials.
+See README for provisioning and rotation. No private keys are embedded.
 
 ## Next action
 
-Start roadmap item 2 with a reproducible gcloud experiment. In an opt-in
-integration test, create an isolated CLOUDSDK_CONFIG, a disposable CA and a
-loopback interception listener with a fake Compute API. Keep upstream calls
-local. Use the installed gcloud with credential loading disabled, a per-process
-CA bundle and explicit proxy settings. Run
+Repeat the standalone acceptance suite from the repository root with guest Docker
+and the CLI versions above. Run sequentially to avoid port collisions.
 
 ```sh
-gcloud compute instances list --project=agent-proxy-test --format=json
+make check && make test-cloud && make test-kube && make test-postgres && make test-mcp
+git diff --check && git status -sb
 ```
 
-Assert the CLI parses the fixture, the mock receives only a synthetic token
-added by the proxy, and no secret reaches logs. Reject mismatched destinations
-before attaching auth. Extend to Storage and a multi-API command on that same
-listener. Record the exact test target, observed endpoints and remaining gaps.
-Keep the ordinary CONNECT listener transparent. See docs/roadmap.md for the
-remaining checks and later milestones.
+Local priority checks complete. No live accounts, external clusters, paid
+services or laptop changes. Do not run make smoke for local-only work because
+it contacts example.com. Future live cloud validation needs explicit permission
+and an isolated least-privilege identity. No publishing authorized.

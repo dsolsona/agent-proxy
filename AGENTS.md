@@ -44,3 +44,17 @@ experience and keep upstream credentials on the host.
   credentials. Separate ordinary tunnels from authenticated cloud traffic.
 - Log decisions without URLs, queries, headers, payloads, secrets or raw network
   errors. Keep private keys, local config and generated state out of Git.
+
+## Local acceptance
+
+- Run `make test-cloud`, `make test-kube`, `make test-postgres` and
+  `make test-mcp` sequentially for the opt-in local suite. Use guest Docker
+  for the latter three. Keep SDK state, tokens and CAs disposable. The
+  separate `make smoke` target uses public example.com.
+- Keep each authenticated mode on a dedicated loopback listener. Maintain
+  one policy per client trust boundary. Validate every examples/*.yaml via
+  make check. Document supported transports and secret ownership in README.md.
+
+- Authenticate local gcloud CONNECT with a dedicated proxy password and
+  kubectl with a pinned client certificate. Preserve credential-free
+  kubeconfig output. Keep fixture caches and database storage disposable.

@@ -1,0 +1,12 @@
+version: 1
+worker: local
+listen: 127.0.0.1:3131
+peer: 127.0.0.1
+kube:
+  cert: .local/gateway.pem
+  key: .local/gateway.key
+  client: .local/staging.pem
+  context: staging
+  server: 127.0.0.1:6443
+  ca: .local/cluster.pem
+  token: .local/service-account

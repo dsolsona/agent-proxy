@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -13,12 +14,23 @@ import (
 )
 
 type Config struct {
-	Version int
-	Worker  string
-	Listen  netip.AddrPort
-	Peer    netip.Addr
-	HTTP    Policy
+	Version  int
+	Worker   string
+	Listen   netip.AddrPort
+	Peer     netip.Addr
+	HTTP     Policy
+	Cloud    *Cloud
+	Kube     *Kube
+	Postgres *Postgres
+	MCP      *MCP
 }
+
+type Kube struct {
+	Context, CA, Token, Cert, Key, Client string
+	Server                                netip.AddrPort
+}
+
+type Cloud struct{ Cert, Key, Token, Refresh, Password string }
 
 type Policy struct {
 	Mode        string
@@ -50,6 +62,36 @@ func Read(r io.Reader) (Config, error) {
 		return Config{}, errors.New("invalid listener port or incompatible peer")
 	}
 	p := c.HTTP
+	if c.Cloud != nil || c.Kube != nil || c.Postgres != nil || c.MCP != nil {
+		if c.Listen.Addr().String() != "127.0.0.1" || c.Peer != local || p.Mode != "" || p.Ports != nil || p.Allow != nil || p.Deny != nil || p.Block != nil {
+			return Config{}, errors.New("dedicated loopback listener required")
+		}
+		if c.MCP != nil {
+			if c.Cloud != nil || c.Kube != nil || c.Postgres != nil {
+				return Config{}, errors.New("multiple listeners")
+			}
+			return c, c.MCP.validate(c.Listen)
+		}
+		if db := c.Postgres; db != nil {
+			if c.Cloud != nil || c.Kube != nil {
+				return Config{}, errors.New("multiple listeners")
+			}
+			return c, db.validate(c.Listen)
+		}
+		if k := c.Kube; k != nil {
+			if k.Cert == "" || k.Key == "" || k.Client == "" || k.Cert == k.Client || k.Cert == k.Key || k.Key == k.Client {
+				return Config{}, errors.New("kube requires distinct gateway cert, key and client certificate")
+			}
+			if c.Cloud != nil || !Name(k.Context) || k.CA == "" || k.Token == "" || !Endpoint(k.Server) || k.Server == c.Listen {
+				return Config{}, errors.New("invalid dedicated kube context")
+			}
+			return c, nil
+		}
+		if c.Cloud.Password == "" || c.Cloud.Password == c.Cloud.Token || c.Cloud.Password == c.Cloud.Key || c.Cloud.Cert == "" || c.Cloud.Key == "" || (c.Cloud.Token == "") == (c.Cloud.Refresh == "") || c.Cloud.Refresh != "" && !filepath.IsAbs(c.Cloud.Refresh) {
+			return Config{}, errors.New("cloud requires cert, key, a separate client password and exactly one token file or absolute refresh program")
+		}
+		return c, nil
+	}
 	if len(p.Ports) == 0 || slices.Contains(p.Ports, 0) {
 		return Config{}, errors.New("http.ports requires nonzero ports")
 	}
@@ -142,4 +184,21 @@ func (p Policy) Public(ip netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+func Name(s string) bool {
+	if len(s) == 0 || len(s) > 63 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func Endpoint(a netip.AddrPort) bool {
+	ip := a.Addr()
+	return a.Port() != 0 && ip.Is4() && (ip.IsPrivate() || ip.IsLoopback() || Policy{}.Public(ip))
 }
