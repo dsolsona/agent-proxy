@@ -560,3 +560,11 @@ Final `make check` (including all seven examples and vet),
 `go test -race -count=1 -timeout 45s ./...`, `git diff --check` and
 `git diff 4e3c362 --check` passed. Next step is operator publication of
 codex/ap-unified to update PR 3. No push was performed by the reviewer.
+
+## Next worker — configuration and keyring
+
+PR #3 merged at `91b8a89`. The baseline passed `make check` with all seven
+examples. Start with the [new assignment](../.microvm.d/task.md) and test
+the existing keyring integration against a disposable Secret Service.
+The new CLI and defaults remain planned. The profile enables Tern and
+login transfer, so keep tests isolated from worker credentials.

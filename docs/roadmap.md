@@ -1,5 +1,11 @@
 # Delivery plan
 
+## Next milestone
+
+Follow the [worker assignment](../.microvm.d/task.md) for disposable Linux
+keyring verification, simpler YAML, managed local setup and client commands.
+Preserve explicit policy, one daemon and separate operator and client state.
+
 ## Unified daemon
 
 The [one daemon plan](superpowers/plans/2026-12-15-unified-daemon.md)
