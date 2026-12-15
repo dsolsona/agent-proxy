@@ -3,14 +3,12 @@ package config
 
 import (
 	"errors"
-	"fmt"
+
 	"io"
 	"net/netip"
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"go.yaml.in/yaml/v3"
 )
 
 type Config struct {
@@ -27,11 +25,15 @@ type Config struct {
 }
 
 type Kube struct {
-	Context, CA, Token, Cert, Key, Client string
-	Server                                netip.AddrPort
+	Context, CA, Cert, Client string
+	Token, Key                SecretSource
+	Server                    netip.AddrPort
 }
 
-type Cloud struct{ Cert, Key, Token, Refresh, Password string }
+type Cloud struct {
+	Cert, Refresh        string
+	Key, Token, Password SecretSource
+}
 
 type Policy struct {
 	Mode        string
@@ -41,17 +43,15 @@ type Policy struct {
 }
 
 func Read(r io.Reader) (Config, error) {
-	var c Config
-	d := yaml.NewDecoder(r)
-	d.KnownFields(true)
-	if err := d.Decode(&c); err != nil {
-		return Config{}, fmt.Errorf("decode config: %w", err)
+	root, err := document(r)
+	if err != nil {
+		return Config{}, err
 	}
-	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return Config{}, errors.New("expected one YAML document")
-	}
-	if c.Version != 1 || c.Worker == "" {
-		return Config{}, errors.New("version 1 and worker required")
+	return legacy(root)
+}
+func (c Config) validate() (Config, error) {
+	if c.Worker == "" {
+		return Config{}, errors.New("worker required")
 	}
 	local := c.Listen.Addr()
 	for _, a := range []netip.Addr{local, c.Peer} {
@@ -86,16 +86,16 @@ func Read(r io.Reader) (Config, error) {
 			return c, db.validate(c.Listen)
 		}
 		if k := c.Kube; k != nil {
-			if k.Cert == "" || k.Key == "" || k.Client == "" || k.Cert == k.Client || k.Cert == k.Key || k.Key == k.Client {
+			if k.Cert == "" || !k.Key.Valid() || k.Client == "" || k.Cert == k.Client || k.Cert == k.Key.File || k.Key.File == k.Client {
 				return Config{}, errors.New("kube requires distinct gateway cert, key and client certificate")
 			}
-			if c.Cloud != nil || !Name(k.Context) || k.CA == "" || k.Token == "" || !Endpoint(k.Server) || k.Server == c.Listen {
+			if c.Cloud != nil || !Name(k.Context) || k.CA == "" || !k.Token.Valid() || !Endpoint(k.Server) || k.Server == c.Listen {
 				return Config{}, errors.New("invalid dedicated kube context")
 			}
 			return c, nil
 		}
-		if c.Cloud.Password == "" || c.Cloud.Password == c.Cloud.Token || c.Cloud.Password == c.Cloud.Key || c.Cloud.Cert == "" || c.Cloud.Key == "" || (c.Cloud.Token == "") == (c.Cloud.Refresh == "") || c.Cloud.Refresh != "" && !filepath.IsAbs(c.Cloud.Refresh) {
-			return Config{}, errors.New("cloud requires cert, key, a separate client password and exactly one token file or absolute refresh program")
+		if !c.Cloud.Password.Valid() || c.Cloud.Password == c.Cloud.Token || c.Cloud.Password == c.Cloud.Key || c.Cloud.Cert == "" || !c.Cloud.Key.Valid() || (c.Cloud.Refresh == "" && !c.Cloud.Token.Valid()) || (c.Cloud.Refresh != "" && c.Cloud.Token != (SecretSource{})) || c.Cloud.Refresh != "" && !filepath.IsAbs(c.Cloud.Refresh) {
+			return Config{}, errors.New("cloud requires cert, key, a separate client password and exactly one token source or absolute refresh program")
 		}
 		return c, nil
 	}
@@ -122,7 +122,7 @@ func Read(r io.Reader) (Config, error) {
 		for _, rule := range rules {
 			name, wild := strings.CutPrefix(rule, "*.")
 			if !ValidHost(name) || rule != strings.ToLower(rule) {
-				return Config{}, fmt.Errorf("invalid lowercase host rule %q", rule)
+				return Config{}, errors.New("invalid lowercase host rule")
 			}
 			if _, err := netip.ParseAddr(name); wild && err == nil {
 				return Config{}, errors.New("wildcard requires a DNS suffix")

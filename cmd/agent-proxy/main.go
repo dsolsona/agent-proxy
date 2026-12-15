@@ -60,31 +60,33 @@ func run(args []string, logger *slog.Logger) error {
 	if args[0] == "kubeconfig" {
 		return kube.Write(os.Stdout, cfg)
 	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
 	server := http.Server{
 		Addr: cfg.Listen.String(), Handler: proxy.New(cfg, logger),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 60 * time.Second,
 		MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
 	}
 	if cfg.GitHub != nil {
-		server.Handler, err = githubapp.New(cfg, logger)
+		server.Handler, err = githubapp.New(ctx, cfg, logger)
 		if err != nil {
 			return err
 		}
 	}
 	if cfg.MCP != nil {
-		server.Handler, err = mcp.New(cfg, logger)
+		server.Handler, err = mcp.New(ctx, cfg, logger)
 		if err != nil {
 			return err
 		}
 	}
 	if cfg.Cloud != nil {
-		server.Handler, err = cloud.New(*cfg.Cloud, logger)
+		server.Handler, err = cloud.New(ctx, *cfg.Cloud, logger)
 		if err != nil {
 			return err
 		}
 	}
 	if cfg.Kube != nil {
-		server.TLSConfig, err = kube.ListenerTLS(*cfg.Kube)
+		server.TLSConfig, err = kube.ListenerTLS(ctx, *cfg.Kube)
 		if err != nil {
 			return err
 		}
@@ -94,16 +96,15 @@ func run(args []string, logger *slog.Logger) error {
 		}
 	}
 	if cfg.Postgres != nil {
-		manager, err := database.New(cfg, logger)
+		manager, err := database.New(ctx, cfg, logger)
 		if err != nil {
 			return err
 		}
 		defer manager.Close()
 		server.Handler = manager
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer cancel()
-		go func() { <-ctx.Done(); server.Close() }()
+
 	}
+	go func() { <-ctx.Done(); server.Close() }()
 	handler := server.Handler
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, e := netip.ParseAddrPort(r.RemoteAddr)

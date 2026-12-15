@@ -10,7 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
+
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/secrets"
 )
 
 type Manager struct {
@@ -36,18 +37,18 @@ type binding struct {
 	idle     *time.Timer
 }
 
-func read(path string) string {
-	b, err := os.ReadFile(path)
+func read(ctx context.Context, source config.SecretSource) string {
+	b, err := secrets.Resolve(ctx, source)
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
 }
 
-func New(c config.Config, l *slog.Logger) (*Manager, error) {
+func New(ctx context.Context, c config.Config, l *slog.Logger) (*Manager, error) {
 	p := c.Postgres
-	m := &Manager{policy: p, listen: c.Listen, control: read(p.Control), password: read(p.Password), log: l, active: make(map[string]*binding)}
-	if len(m.control) < 32 || len(m.password) < 32 || m.control == m.password {
+	m := &Manager{policy: p, listen: c.Listen, control: read(ctx, p.Control), password: read(ctx, p.Password), log: l, active: make(map[string]*binding)}
+	if !secrets.ValidBearer(m.control) || len(m.control) < 32 || len(m.password) < 32 || m.control == m.password {
 		return nil, errors.New("require distinct local secrets of at least 32 bytes")
 	}
 	for name, r := range p.Resources {

@@ -30,7 +30,7 @@ func TestIdentity(t *testing.T) {
 	}))
 	defer s.Close()
 	d := t.TempDir()
-	c := config.Config{Listen: netip.MustParseAddrPort("127.0.0.1:3131"), Kube: &config.Kube{Server: netip.MustParseAddrPort(s.Listener.Addr().String()), CA: d + "/ca", Token: d + "/token", Context: "test"}}
+	c := config.Config{Listen: netip.MustParseAddrPort("127.0.0.1:3131"), Kube: &config.Kube{Server: netip.MustParseAddrPort(s.Listener.Addr().String()), CA: d + "/ca", Token: config.SecretSource{File: d + "/token"}, Context: "test"}}
 	if err := os.WriteFile(c.Kube.CA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -70,8 +70,47 @@ func TestIdentity(t *testing.T) {
 		if w.Code != code {
 			t.Fatal(w.Code)
 		}
-		if err := os.WriteFile(c.Kube.Token, []byte("host"), 0600); err != nil {
+		if err := os.WriteFile(c.Kube.Token.File, []byte("host"), 0600); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestSecretRotation(t *testing.T) {
+	seen := make(chan string, 8)
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Get("Authorization")
+		w.WriteHeader(204)
+	}))
+	defer s.Close()
+	ca := t.TempDir() + "/ca"
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := config.Config{Listen: netip.MustParseAddrPort("127.0.0.1:3131"), Kube: &config.Kube{Server: netip.MustParseAddrPort(s.Listener.Addr().String()), CA: ca, Token: config.SecretSource{Env: "TEST_KUBE"}}}
+	h, err := New(c, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		token string
+		code  int
+	}{{"", 403}, {"one", 204}, {"", 502}, {"bad\r\nheader", 502}, {"two", 204}} {
+		t.Setenv("TEST_KUBE", tc.token)
+		r := httptest.NewRequest("GET", "/", nil)
+		if tc.code != 403 {
+			r.Host = c.Listen.String()
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.code {
+			t.Fatal(w.Code)
+		}
+		if tc.code == 204 && <-seen != "Bearer "+tc.token {
+			t.Fatal("stale token")
+		}
+		if len(seen) != 0 {
+			t.Fatal("unexpected upstream request")
 		}
 	}
 }

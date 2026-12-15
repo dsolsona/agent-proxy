@@ -80,9 +80,15 @@ func Dial(ctx context.Context, _, addr string) (net.Conn, error) {
 // ClientPassword reads the dedicated local CONNECT password shared with ap.
 func ClientPassword(path string) (string, error) {
 	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", errors.New("proxy password unavailable")
+	}
+	return Password(data)
+}
+func Password(data []byte) (string, error) {
 	password := strings.TrimSpace(string(data))
 	decoded, parseErr := hex.DecodeString(password)
-	if err != nil || parseErr != nil || len(decoded) != 32 {
+	if parseErr != nil || len(decoded) != 32 {
 		return "", errors.New("proxy password requires 32 hex-encoded bytes")
 	}
 	return password, nil

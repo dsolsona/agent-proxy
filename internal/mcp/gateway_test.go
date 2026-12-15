@@ -76,9 +76,9 @@ func TestPaginationAndCalls(t *testing.T) {
 	if err := os.WriteFile(file, []byte(token), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{Listen: netip.MustParseAddrPort("127.0.0.1:3133"), MCP: &config.MCP{Token: file, Servers: map[string]config.Server{"local": {Address: netip.MustParseAddrPort(s.Listener.Addr().String()), Tools: allowed}}}}
+	cfg := config.Config{Listen: netip.MustParseAddrPort("127.0.0.1:3133"), MCP: &config.MCP{Token: config.SecretSource{File: file}, Servers: map[string]config.Server{"local": {Address: netip.MustParseAddrPort(s.Listener.Addr().String()), Tools: allowed}}}}
 	var logs bytes.Buffer
-	h, err := New(cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	h, err := New(t.Context(), cfg, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

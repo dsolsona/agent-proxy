@@ -126,3 +126,18 @@ func provider(ctx context.Context, s config.SecretSource, dirs ...string) ([]byt
 	}
 	return checked(ctx, data)
 }
+
+// Refresh executes the configured host-only cloud helper without ambient credentials.
+func Refresh(ctx context.Context, path string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	cmd.WaitDelay = time.Second
+	var out boundedOutput
+	cmd.Stdout = &out
+	if cmd.Run() != nil {
+		return nil, unavailable
+	}
+	return checked(ctx, out.buf.Bytes())
+}

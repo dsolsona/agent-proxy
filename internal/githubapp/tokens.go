@@ -182,7 +182,7 @@ func (s *tokens) refresh(ctx context.Context, now time.Time) error {
 		return errors.New("github.permissions grant mismatch")
 	}
 	renew := grant.Expires.Add(-5 * time.Minute)
-	if grant.Token == "" || strings.ContainsAny(grant.Token, " \r\n\t") || !renew.After(now) {
+	if !secrets.ValidBearer(grant.Token) || !renew.After(now) {
 		return errors.New("invalid github installation token or expiry")
 	}
 	ids := map[string]identity{}

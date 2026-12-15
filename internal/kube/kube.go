@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/secrets"
 )
 
 func Write(w io.Writer, c config.Config) error {
@@ -62,9 +63,9 @@ func New(c config.Config, l *slog.Logger) (http.Handler, error) {
 			w.WriteHeader(403)
 			return
 		}
-		data, err := os.ReadFile(k.Token)
+		data, err := secrets.Resolve(r.Context(), k.Token)
 		token := strings.TrimSpace(string(data))
-		if err != nil || token == "" {
+		if err != nil || !secrets.ValidBearer(token) {
 			l.Warn("unavailable")
 			w.WriteHeader(502)
 			return

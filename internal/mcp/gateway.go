@@ -9,13 +9,14 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"os"
+
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/secrets"
 )
 
 type request struct {
@@ -25,10 +26,10 @@ type request struct {
 	Params  jsontext.Value `json:"params"`
 }
 
-func New(c config.Config, log *slog.Logger) (http.Handler, error) {
-	data, err := os.ReadFile(c.MCP.Token)
+func New(ctx context.Context, c config.Config, log *slog.Logger) (http.Handler, error) {
+	data, err := secrets.Resolve(ctx, c.MCP.Token)
 	token := strings.TrimSpace(string(data))
-	if err != nil || len(token) < 32 {
+	if err != nil || len(token) < 32 || !secrets.ValidBearer(token) {
 		return nil, errors.New("require MCP client token of at least 32 bytes")
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

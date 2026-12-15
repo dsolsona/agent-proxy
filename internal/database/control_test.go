@@ -22,14 +22,14 @@ func TestLifecycle(t *testing.T) {
 	}
 	port := uint16(ln.Addr().(*net.TCPAddr).Port)
 	ln.Close()
-	p := &config.Postgres{Control: d + "/control", Password: d + "/password", First: 17000, Last: 17050, Idle: 150 * time.Millisecond, Resources: map[string]config.Resource{"one": {Port: 17000}, "two": {Port: 17001}, "fixed": {Port: port, Always: true}}}
+	p := &config.Postgres{Control: config.SecretSource{File: d + "/control"}, Password: config.SecretSource{File: d + "/password"}, First: 17000, Last: 17050, Idle: 150 * time.Millisecond, Resources: map[string]config.Resource{"one": {Port: 17000}, "two": {Port: 17001}, "fixed": {Port: port, Always: true}}}
 	c := config.Config{Listen: netip.MustParseAddrPort("127.0.0.1:3132"), Postgres: p}
-	for _, file := range []string{p.Control, p.Password} {
+	for _, file := range []string{p.Control.File, p.Password.File} {
 		if err := os.WriteFile(file, []byte(strings.Repeat(file, 3)), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	m, err := New(c, slog.Default())
+	m, err := New(t.Context(), c, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,4 +89,14 @@ func TestLifecycle(t *testing.T) {
 	request("connect/one", 200)
 	m.Close()
 	request("connections", 403)
+}
+
+func TestSecretRotation(t *testing.T) {
+	r := config.Resource{Secret: config.SecretSource{Env: "DB_TEST_SECRET"}}
+	for _, v := range []string{" one ", "", "two"} {
+		t.Setenv("DB_TEST_SECRET", v)
+		if password(t.Context(), r) != v {
+			t.Fatal("password changed or stale")
+		}
+	}
 }

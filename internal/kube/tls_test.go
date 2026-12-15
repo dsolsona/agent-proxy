@@ -29,8 +29,8 @@ func TestAssignedClient(t *testing.T) {
 	server := issue("server", "serverAuth")
 	assigned := issue("client", "clientAuth")
 	other := issue("other", "clientAuth")
-	k := config.Kube{Cert: d + "/server.pem", Key: d + "/server.key", Client: d + "/client.pem"}
-	cfg, err := ListenerTLS(k)
+	k := config.Kube{Cert: d + "/server.pem", Key: config.SecretSource{File: d + "/server.key"}, Client: d + "/client.pem"}
+	cfg, err := ListenerTLS(t.Context(), k)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +58,15 @@ func TestAssignedClient(t *testing.T) {
 			}
 		})
 	}
+	for _, path := range []string{d + "/other.key", k.Client} {
+		bad := k
+		bad.Key.File = path
+		if _, err := ListenerTLS(t.Context(), bad); err == nil {
+			t.Fatal("invalid key accepted")
+		}
+	}
 	k.Client = k.Cert
-	if _, err := ListenerTLS(k); err == nil {
+	if _, err := ListenerTLS(t.Context(), k); err == nil {
 		t.Fatal("accepted server as client")
 	}
 }

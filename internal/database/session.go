@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/secrets"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
@@ -57,11 +58,18 @@ func authenticate(b *pgproto3.Backend, r config.Resource, password string) map[s
 	return params
 }
 
-func upstream(ctx context.Context, r config.Resource, params map[string]string) *pgconn.HijackedConn {
-	secret := os.Getenv(r.Env)
-	if r.Secret != "" {
-		secret = read(r.Secret)
+func password(ctx context.Context, r config.Resource) string {
+	data, err := secrets.Resolve(ctx, r.Secret)
+	if err != nil || strings.ContainsRune(string(data), 0) {
+		return ""
 	}
+	if r.LegacyFile {
+		return strings.TrimSpace(string(data))
+	}
+	return string(data)
+}
+func upstream(ctx context.Context, r config.Resource, params map[string]string) *pgconn.HijackedConn {
+	secret := password(ctx, r)
 	pem, err := os.ReadFile(r.CA)
 	pool := x509.NewCertPool()
 	if secret == "" || err != nil || !pool.AppendCertsFromPEM(pem) {

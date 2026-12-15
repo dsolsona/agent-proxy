@@ -18,6 +18,7 @@ import (
 
 	"agent-proxy/internal/config"
 	"agent-proxy/internal/intercept"
+	"agent-proxy/internal/secrets"
 )
 
 type gateway struct {
@@ -27,8 +28,8 @@ type gateway struct {
 	log    *slog.Logger
 }
 
-func New(c config.Config, l *slog.Logger) (http.Handler, error) {
-	return newGateway(c, l, upstreamTransport(), time.Now)
+func New(ctx context.Context, c config.Config, l *slog.Logger) (http.Handler, error) {
+	return newGateway(ctx, c, l, upstreamTransport(), time.Now)
 }
 
 func upstreamTransport() *http.Transport {
@@ -42,9 +43,9 @@ func upstreamTransport() *http.Transport {
 	}
 }
 
-func newGateway(c config.Config, l *slog.Logger, tr http.RoundTripper, now func() time.Time) (*gateway, error) {
+func newGateway(ctx context.Context, c config.Config, l *slog.Logger, tr http.RoundTripper, now func() time.Time) (*gateway, error) {
 	cfg := *c.GitHub
-	cert, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key)
+	cert, err := secrets.Certificate(ctx, cfg.Cert, cfg.Key)
 	if err != nil {
 		return nil, errors.New("invalid github certificate or key")
 	}
@@ -56,12 +57,16 @@ func newGateway(c config.Config, l *slog.Logger, tr http.RoundTripper, now func(
 		now().Before(leaf.NotBefore) || !now().Before(leaf.NotAfter) {
 		return nil, errors.New("github.cert requires valid github.com and api.github.com SANs")
 	}
-	pass, err := intercept.ClientPassword(cfg.ClientToken)
+	raw, err := secrets.Resolve(ctx, cfg.ClientToken)
+	if err != nil {
+		return nil, err
+	}
+	pass, err := intercept.Password(raw)
 	if err != nil {
 		return nil, errors.New("invalid github.client_token")
 	}
 	s := &tokens{cfg: cfg, tr: tr, now: now}
-	if _, err = s.Token(context.Background()); err != nil {
+	if _, err = s.Token(ctx); err != nil {
 		return nil, err
 	}
 	return &gateway{intercept.Authorization(pass), cert, s, l.With("worker", c.Worker)}, nil

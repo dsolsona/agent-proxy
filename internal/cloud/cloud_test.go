@@ -23,22 +23,22 @@ import (
 
 func TestCloud(t *testing.T) {
 	dir := t.TempDir()
-	c := config.Cloud{Cert: dir + "/cert", Key: dir + "/key", Token: dir + "/token"}
-	if data, err := exec.Command("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=test", "-addext", "subjectAltName=DNS:"+strings.Join(services, ",DNS:"), "-keyout", c.Key, "-out", c.Cert).CombinedOutput(); err != nil {
+	c := config.Cloud{Cert: dir + "/cert", Key: config.SecretSource{File: dir + "/key"}, Token: config.SecretSource{File: dir + "/token"}}
+	if data, err := exec.Command("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=test", "-addext", "subjectAltName=DNS:"+strings.Join(services, ",DNS:"), "-keyout", c.Key.File, "-out", c.Cert).CombinedOutput(); err != nil {
 		t.Fatal(string(data), err)
 	}
-	if err := os.WriteFile(c.Token, []byte("synthetic"), 0600); err != nil {
+	if err := os.WriteFile(c.Token.File, []byte("synthetic"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c.Password = dir + "/password"
-	if _, err := New(c, slog.Default()); err == nil {
+	c.Password.File = dir + "/password"
+	if _, err := New(t.Context(), c, slog.Default()); err == nil {
 		t.Fatal("missing password accepted")
 	}
-	if err := os.WriteFile(c.Password, []byte(strings.Repeat("ab", 32)), 0600); err != nil {
+	if err := os.WriteFile(c.Password.File, []byte(strings.Repeat("ab", 32)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	h, err := New(c, slog.New(slog.NewTextHandler(&logs, nil)))
+	h, err := New(t.Context(), c, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestCloud(t *testing.T) {
 		seen.Clear()
 		for _, args := range []string{"compute instances list", "storage buckets list", "services vpc-peerings list --network=test"} {
 			cmd := exec.CommandContext(t.Context(), "../../bin/ap", strings.Fields("gcloud "+args+" --project=agent-proxy-test --format=json")...)
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "AP_CONFIG=" + dir + "/sdk", "AP_CA=" + c.Cert, "AP_CLOUD_PASSWORD=" + c.Password, "AP_PROXY=" + proxy.URL}
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "AP_CONFIG=" + dir + "/sdk", "AP_CA=" + c.Cert, "AP_CLOUD_PASSWORD=" + c.Password.File, "AP_PROXY=" + proxy.URL}
 			out, err := cmd.CombinedOutput()
 			if err != nil || !bytes.Contains(out, []byte("fixture")) {
 				t.Fatalf("%s: %v %s %s", args, err, out, logs.String())
@@ -187,10 +187,22 @@ func TestWrongUpstreamIdentity(t *testing.T) {
 	if err := os.WriteFile(file, []byte("synthetic"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	g := gateway{credentials: config.Cloud{Token: file}, transport: tr, log: slog.Default()}
+	g := gateway{credentials: config.Cloud{Token: config.SecretSource{File: file}}, transport: tr, log: slog.Default()}
 	req := httptest.NewRequest("GET", "/", nil)
 	req.Host = services[0]
 	if status := g.forward(t.Context(), io.Discard, req, req.Host); status != 502 {
 		t.Fatal(status)
+	}
+}
+
+func TestRefreshFailure(t *testing.T) {
+	c := config.Cloud{Refresh: t.TempDir() + "/refresh"}
+	for _, script := range []string{"echo sentinel;exit 1", "head -c 65537 /dev/zero", "true"} {
+		if err := os.WriteFile(c.Refresh, []byte("#!/bin/sh\n"+script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := credential(t.Context(), c); err == nil || b != nil || strings.Contains(err.Error(), "sentinel") {
+			t.Fatal("unsafe refresh result")
+		}
 	}
 }

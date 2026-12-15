@@ -8,8 +8,9 @@ import (
 )
 
 type GitHub struct {
-	Cert, Key      string
-	ClientToken    string       `yaml:"client_token"`
+	Cert           string
+	Key            SecretSource
+	ClientToken    SecretSource `yaml:"client_token"`
 	AppID          int64        `yaml:"app_id"`
 	InstallationID int64        `yaml:"installation_id"`
 	PrivateKey     SecretSource `yaml:"private_key"`
@@ -26,12 +27,18 @@ func (g *GitHub) validate() error {
 	if g.AppID <= 0 || g.InstallationID <= 0 || !g.PrivateKey.Valid() {
 		return errors.New("github requires positive app_id, installation_id and one valid private_key source")
 	}
-	paths := []string{g.Cert, g.Key, g.ClientToken}
+	if !g.Key.Valid() || !g.ClientToken.Valid() || !validPath(g.Cert) {
+		return errors.New("invalid github credentials")
+	}
+	paths := []string{g.Cert, g.Key.File, g.ClientToken.File}
 	if g.PrivateKey.File != "" {
 		paths = append(paths, g.PrivateKey.File)
 	}
 	seen := map[string]bool{}
 	for _, p := range paths {
+		if p == "" {
+			continue
+		}
 		abs, err := filepath.Abs(p)
 		if !validPath(p) || err != nil || seen[abs] {
 			return errors.New("github requires distinct cert, key, client_token and private_key files")

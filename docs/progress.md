@@ -348,3 +348,15 @@ decoding and separate RSA parsing. Race tests for config, secrets and githubapp,
 make check and git diff --check passed. Helpers were disposable fakes.
 Installed missing guest gh 2.45.0 via apt. No live providers tested.
 Next run TestSecretRotation and migrate the v1 consumers.
+
+## Unified daemon 2 — credential consumers
+
+TestSecretRotation initially failed to compile against string-only kube
+tokens. All daemon credentials now use SecretSource. V1 scalar fields
+normalize before strict validation, including trimmed PostgreSQL password
+files and untrimmed environment passwords. V2 database secrets will preserve
+exact bytes. Tested token rotation, recovery, denied requests, bounded cloud
+refresh, invalid TLS keys and password preservation. Fixed a stale client
+fixture reference. go test -race ./internal/..., make check and git diff
+--check passed. No live providers or opt-in fixtures run yet.
+Next run TestStartupRollback and TestShutdown for the supervisor.
