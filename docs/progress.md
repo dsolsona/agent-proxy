@@ -147,3 +147,14 @@ IPv4 dialing. Verified startup against injected TLS installation endpoints,
 rejected framing, client auth, SNI and unknown host, and no refresh for
 denials. GitHub data operations still deny pending route implementation.
 Next run make test-github with git http-backend.
+
+## GitHub E — smart HTTPS
+
+Clone initially failed with exit 128. make test-github passed with a temporary
+bare repo, git http-backend and isolated Git 2.43.0. Verified clone, ls-remote,
+fetch, fast-forward pull, local status/diff/commit, a 2 MiB random push and
+second push after renewal against both remote SHAs. go test -race
+./internal/githubapp, make check and git diff --check passed including
+Continue, cancellation, read-only policy, path denial and 401 without replay.
+CGI buffers chunked input only on the fixture side. Next add the gh matrix
+to make test-github. No public upstream contacted.

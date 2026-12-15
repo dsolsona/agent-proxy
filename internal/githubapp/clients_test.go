@@ -1,10 +1,13 @@
 package githubapp
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/cgi"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,8 +77,72 @@ func TestClients(t *testing.T) {
 	if os.Getenv("AP_TEST_IMAGE") == "" {
 		t.Skip("make test-github")
 	}
-	run := clients(t, "127.0.0.1:0", "../../README.md", "../../README.md")
+	dir := t.TempDir()
+	repo := dir + "/demo/project.git"
+	git := func(input string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid"}
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("", "init", "--bare", "-b", "main", repo)
+	bare := func(args ...string) string { return git("", append([]string{"--git-dir", repo}, args...)...) }
+	tree := bare("mktree")
+	first := bare("commit-tree", tree, "-m", "seed")
+	bare("update-ref", "refs/heads/main", first)
+	backend := &cgi.Handler{Path: git("", "--exec-path") + "/git-http-backend", Dir: dir, Env: []string{"GIT_PROJECT_ROOT=" + dir, "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=fixture", "HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1"}}
+	f := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "github.com" {
+			http.NotFound(w, r)
+			return
+		}
+		// CGI requires a known length. Only the fixture buffers chunked pushes.
+		if r.ContentLength < 0 {
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error("chunked push")
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			r.ContentLength = int64(len(b))
+			r.TransferEncoding = nil
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	run := clients(t, f.proxy.Listener.Addr().String(), f.cfg.Cert, f.cfg.ClientToken)
 	t.Log(run(true, "git --version; gh --version"))
-	run(false, "ap git push https://github.com/demo/project.git HEAD")
-	run(false, "ap gh api repos/other/project")
+	run(false, "ap git ls-remote https://github.com/demo/private.git")
+	run(true, "ap git clone https://github.com/demo/project.git")
+	local := func(script string) string { return run(true, "cd project; "+script) }
+	if !strings.Contains(local("ap git ls-remote origin"), first) {
+		t.Fatal("ls-remote")
+	}
+	next := bare("commit-tree", tree, "-p", first, "-m", "second")
+	bare("update-ref", "refs/heads/main", next)
+	if local("ap git fetch -q; ap git pull --ff-only -q; ap git rev-parse HEAD") != next {
+		t.Fatal("pull")
+	}
+	before := f.calls.Load()
+	sha := local("ap git switch -qc topic; head -c 2097152 /dev/urandom > large; ap git status >/dev/null; ap git diff; ap git add large; ap git commit -qm large; ap git rev-parse HEAD")
+	if f.calls.Load() != before {
+		t.Fatal("local operation contacted gateway")
+	}
+	local("ap git push -qu origin HEAD")
+	if bare("rev-parse", "topic") != sha {
+		t.Fatal("first push")
+	}
+	f.offset.Store(int64(56 * time.Minute))
+	sha = local("ap git commit -q --allow-empty -m second; ap git push -q; ap git rev-parse HEAD")
+	if bare("rev-parse", "topic") != sha || f.mints.Load() != 2 {
+		t.Fatal("renewed push")
+	}
+	if local("ap git remote get-url origin") != "https://github.com/demo/project.git" {
+		t.Fatal("remote changed")
+	}
 }

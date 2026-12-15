@@ -143,7 +143,3 @@ func (c *oneConn) Close() error {
 	}
 	return c.Conn.Close()
 }
-
-func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
-	http.Error(w, "unsupported GitHub operation", 403)
-}
