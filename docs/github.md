@@ -17,7 +17,9 @@ network interface is loopback. Its only host mount contains ap, the public
 CA, a local password and a Unix socket. The test removes the container and
 its scratch image on exit.
 
-The matrix passed with Git 2.43.0 and gh 2.45.0. No live App has been tested.
+The matrix passed with Git 2.43.0 and gh 2.45.0. It exercises a clone with
+60 additional branch tips, a large push, renewal, numeric pagination links
+and operation-specific GraphQL responses. No live App has been tested.
 Other CLI versions, flags and GitHub schema changes may produce different
 documents or permission requirements. A fixture success cannot establish
 that GitHub still supports all fields requested by this gh version.
@@ -103,7 +105,9 @@ Enterprise-wide access is unsupported. The process pins numeric and node
 IDs through refresh. Verify names and ownership before each restart.
 
 The gateway rereads the signing key on refresh and caches verified tokens
-only in memory until five minutes before expiry. A failed refresh blocks
+only in memory until five minutes before expiry. Concurrent requests share a
+refresh with a 30-second deadline. Canceling one request ends its own wait
+and leaves the refresh running for other clients. A failed refresh blocks
 access for 30 seconds. A 401 invalidates the token with a five-second cooldown.
 The gateway never retries a rejected push or PR creation. Check remote state
 before repeating an interrupted write. After installation or permission
@@ -185,13 +189,19 @@ settings to its children. Do not log child environments or enable tracing.
 - CONNECT to github.com or api.github.com on 443 only. Each tunnel carries
   one HTTP/1.1 request. Redirects, upgrades and ambiguous paths fail closed.
   Git upload-pack and receive-pack stream with a one-hour request deadline.
+  Git can gzip upload-pack negotiation during clones and fetches. The gateway
+  forwards these bytes unchanged. Other request encodings are rejected.
   Every HTTPS submodule needs its own repository grant.
 - REST supports repository metadata, issue and pull lists and numeric details,
-  page and per_page, and same-repository PR creation. JSON requests are
-  limited to 1 MiB and API results to 16 MiB. GraphQL accepts the exact
-  reviewed gh documents for the commands above, including open lists and
-  pagination. Use explicit repository, head and base. No fork selector,
-  generic GraphQL, viewer, search, organization, workflow administration,
+  page and per_page, and same-repository PR creation. Numeric pagination
+  links must match the pinned repository ID and the requested collection.
+  The gateway rewrites them to the authorized owner/repository path.
+  JSON requests are limited to 1 MiB and API results to 16 MiB.
+- GraphQL accepts the exact reviewed gh documents for the commands above,
+  including open lists and pagination. The gateway omits retired Projects
+  classic cards from detail queries and fork parent data from the repository
+  lookup. Use explicit repository, head and base. No fork selector, generic
+  GraphQL, viewer, search, organization, workflow administration,
   merge endpoint, browser login, LFS, packages or release assets.
 - GitHub controls App permissions and repository rules. Contents write can
   enable force pushes and pushes to any branch that GitHub allows. The

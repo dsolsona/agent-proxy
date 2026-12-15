@@ -294,3 +294,24 @@ and trusted roots. Both upstream hostnames produce the intended certificate
 errors for a trusted wrong name and an unknown issuer with a correct name.
 go test -race ./internal/githubapp -run 'UpstreamTLS|Boundary', make check
 and git diff --check passed. Next rerun the baseline and opt-in suites.
+
+## PR 2 review — final verification
+
+All seven review findings have regression coverage on codex/github-app-gateway.
+make check and go test -race -count=1 ./... passed. The following opt-in
+checks passed sequentially with disposable fixtures.
+
+```sh
+make test-github
+make test-cloud
+make test-kube
+(umask 022; make test-postgres)
+make test-mcp
+git diff --check origin/main
+```
+
+Git 2.43.0 and gh 2.45.0 passed the expanded matrix. PostgreSQL used the
+same process-local fixture mask as before. No live App, provider identities,
+public smoke or real repository writes were used for testing. Next repeat
+make test-github before changing the reviewed client documents or Git
+transport. A live App trial still requires separate authorization.
