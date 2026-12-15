@@ -75,7 +75,17 @@ returned 403 (cloud) or 502 (Kubernetes) for 304. make check, git diff --check
 and make test-cloud passed after requiring a separate CONNECT password and
 preserving 304 with ETag on both paths. All three stock commands used the
 local SDK proxy settings. Rotate the new password per listener. No public
-upstream exercised. Next run make test-kube with client certificates.
+upstream exercised.
+
+## Review fixes — Kubernetes
+
+The original generated kubeconfig failed the new HTTPS and file reference
+assertions. make test-kube passed with an assigned client certificate on
+kind, rejecting missing and unrelated certificates. Discovery, watch, logs,
+exec and the RBAC denial passed. HOME and XDG_CACHE_HOME are now disposable,
+including for admin and watch commands. make check and git diff --check passed.
+Existing cloud and Kubernetes configs require the new local credentials.
+See README for provisioning and rotation. No private keys are embedded.
 
 ## Next action
 

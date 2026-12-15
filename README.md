@@ -142,24 +142,51 @@ The wrapper sets defaults and execs the CLI. Client flags can bypass defaults.
 
 ### Kubernetes
 
-Use one process per named context. Set the exact API IPv4 and port, cluster
-CA file and rotating service-account token file in a copy of
-`examples/kube.yaml`. The certificate must cover the configured IP. Grant only
-the intended permissions with Kubernetes RBAC. In a trusted loopback namespace run
+Use one process and one dedicated local client certificate per named context.
+Set the exact cluster API IPv4 and port, cluster CA file and rotating service
+account token in a copy of `examples/kube.yaml`. The cluster certificate must
+cover the configured IP. Restrict the account with Kubernetes RBAC.
+
+Local connections require mutual TLS. For the staging example, create the
+following disposable pair on the gateway host in a private directory.
+
+```sh
+umask 077
+mkdir -p .local
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
+  -subj /CN=gateway -addext subjectAltName=IP:127.0.0.1 -addext extendedKeyUsage=serverAuth \
+  -keyout .local/gateway.key -out .local/gateway.pem
+```
+
+On the client, in the private directory where the generated kubeconfig will
+live, create a separate key and certificate.
+
+```sh
+umask 077
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
+  -subj /CN=staging -addext basicConstraints=CA:FALSE -addext extendedKeyUsage=clientAuth \
+  -keyout staging.key -out staging.pem
+```
+
+Exchange only public certificates over a trusted channel. Install the client's
+`staging.pem` as `.local/staging.pem` on the host. Install the gateway's
+`.local/gateway.pem` as `staging-gateway.pem` beside the client's key.
+On the gateway host run
 
 ```sh
 bin/agent-proxy kubeconfig -config config.yaml > client.yaml
 bin/agent-proxy serve -config config.yaml
-# Separate shell
-kubectl --kubeconfig client.yaml api-resources
 ```
 
-The client file contains no credentials. Every process reaching that local HTTP
-port shares the context's permissions. Keep the host files outside client reach.
-The gateway rebuilds headers, verifies upstream TLS and rejects redirects.
-Streaming covers watches, logs and v5 WebSocket exec. Legacy SPDY and port
-forwarding are unsupported. `make test-kube` creates and removes a kind cluster
-and grants temporary exec rights inside it solely for the test.
+Copy `client.yaml` to that private client directory and run
+`kubectl --kubeconfig client.yaml api-resources`. The generated file contains
+relative file references only. Replace `staging` in client filenames when
+changing context names. Rotate both pairs before expiry and restart to load
+new certificates. The gateway checks the exact client certificate, rebuilds
+headers, verifies cluster TLS and rejects redirects. Streaming covers watches,
+logs and v5 WebSocket exec. Legacy SPDY and port forwarding are unsupported.
+`make test-kube` uses curl and a temporary kind cluster with temporary exec
+rights, keys, home directory and caches.
 
 ### PostgreSQL
 

@@ -8,20 +8,20 @@ example and limitations are documented. Keep changes local.
    with curl (HTTP 403 denial, HTTP 200 forwarding and HTTPS CONNECT). Standalone releases
    require no VM. Defer microvm-helper integration to a separate project phase.
 2. **gcloud compatibility experiment.** Use a disposable CA and fake upstream
-   with stock gcloud, credentials disabled and trust scoped to the child. Prove
+   with stock gcloud, local proxy authentication, cloud credentials disabled and trust scoped to the child. Prove
    Compute, Storage and a multi-API command through one interception port.
    Check CONNECT, SNI, authority and upstream TLS identity together. Reject
    unknown services, credential minting, mismatches and redirects to other
    origins. Test streaming and document unsupported transports before claiming
    broad coverage. Then add host token refresh with a dedicated identity.
-3. **kubectl.** Generate a credential-free client kubeconfig. Bind each named
-   context to host RBAC. Strip caller auth and impersonation. Test discovery,
+3. **kubectl.** Generate a credential-free client kubeconfig. Require local mutual TLS
+   and bind each named context to host RBAC. Strip caller auth and impersonation. Test discovery,
    watches and streaming against a disposable cluster.
 4. **PostgreSQL.** Host control API authorizes named resources per client.
    ap connect staging opens a client-specific host listener idempotently.
    ap connections lists it. ap disconnect staging closes it and active sessions.
    Bare disconnect selects the sole listener or fails on ambiguity. Support
-   configured ports or a reserved range, optional always-on, 15m default idle
+   configured ports or stable assignments from a reserved range, optional always-on, 15m default idle
    after last session and cleanup on gateway shutdown. Test concurrent connects,
    expiry, role enforcement, upstream TLS and lazy secret lookup with psql.
    Introduce file, environment, keyring and cloud secret sources as needed.

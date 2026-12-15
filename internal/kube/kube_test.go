@@ -42,6 +42,11 @@ func TestIdentity(t *testing.T) {
 	if Write(&out, c) != nil || strings.Contains(out.String(), d) {
 		t.Fatal("host state exposed")
 	}
+	for _, want := range []string{"server: https://127.0.0.1:3131", "test-gateway.pem", "test.pem", "test.key"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %s", want)
+		}
+	}
 	for _, code := range []int{502, 204, 304, 403, 502} {
 		req := httptest.NewRequest("GET", "/", nil)
 		req.Host = c.Listen.String()

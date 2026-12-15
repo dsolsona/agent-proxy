@@ -28,13 +28,19 @@ kind: Config
 clusters:
 - name: "%[1]s"
   cluster:
-    server: http://%[2]s
+    server: https://%[2]s
+    certificate-authority: "%[1]s-gateway.pem"
 contexts:
 - name: "%[1]s"
   context:
     cluster: "%[1]s"
+    user: "%[1]s"
 current-context: "%[1]s"
-users: []
+users:
+- name: "%[1]s"
+  user:
+    client-certificate: "%[1]s.pem"
+    client-key: "%[1]s.key"
 `, c.Kube.Context, c.Listen)
 	return err
 }

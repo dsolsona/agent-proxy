@@ -111,3 +111,24 @@ func TestReservedPostgresPorts(t *testing.T) {
 		}
 	}
 }
+
+func TestRequireLocalCredentials(t *testing.T) {
+	for _, file := range []string{"kube", "cloud"} {
+		data, err := os.ReadFile("../../examples/" + file + ".yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if !strings.HasPrefix(line, "  ") {
+				continue
+			}
+			key, _, _ := strings.Cut(strings.TrimSpace(line), ":")
+			switch key {
+			case "cert", "key", "client", "password":
+				if _, err := Read(strings.NewReader(strings.Replace(string(data), line, "", 1))); err == nil {
+					t.Errorf("%s accepted missing %s", file, key)
+				}
+			}
+		}
+	}
+}

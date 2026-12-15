@@ -77,6 +77,10 @@ func run(args []string, logger *slog.Logger) error {
 		}
 	}
 	if cfg.Kube != nil {
+		server.TLSConfig, err = kube.ListenerTLS(*cfg.Kube)
+		if err != nil {
+			return err
+		}
 		server.Handler, err = kube.New(cfg, logger)
 		if err != nil {
 			return err
@@ -104,7 +108,11 @@ func run(args []string, logger *slog.Logger) error {
 		handler.ServeHTTP(w, r)
 	})
 	logger.Info("starting", "worker", cfg.Worker, "listen", server.Addr)
-	err = server.ListenAndServe()
+	if cfg.Kube != nil {
+		err = server.ListenAndServeTLS("", "")
+	} else {
+		err = server.ListenAndServe()
+	}
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

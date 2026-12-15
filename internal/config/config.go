@@ -26,8 +26,8 @@ type Config struct {
 }
 
 type Kube struct {
-	Context, CA, Token string
-	Server             netip.AddrPort
+	Context, CA, Token, Cert, Key, Client string
+	Server                                netip.AddrPort
 }
 
 type Cloud struct{ Cert, Key, Token, Refresh, Password string }
@@ -79,6 +79,9 @@ func Read(r io.Reader) (Config, error) {
 			return c, db.validate(c.Listen)
 		}
 		if k := c.Kube; k != nil {
+			if k.Cert == "" || k.Key == "" || k.Client == "" || k.Cert == k.Client || k.Cert == k.Key || k.Key == k.Client {
+				return Config{}, errors.New("kube requires distinct gateway cert, key and client certificate")
+			}
 			if c.Cloud != nil || !Name(k.Context) || k.CA == "" || k.Token == "" || !Endpoint(k.Server) || k.Server == c.Listen {
 				return Config{}, errors.New("invalid dedicated kube context")
 			}

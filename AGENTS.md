@@ -54,3 +54,7 @@ experience and keep upstream credentials on the host.
 - Keep each authenticated mode on a dedicated loopback listener. Maintain
   one policy per client trust boundary. Validate every examples/*.yaml via
   make check. Document supported transports and secret ownership in README.md.
+
+- Authenticate local gcloud CONNECT with a dedicated proxy password and
+  kubectl with a pinned client certificate. Preserve credential-free
+  kubeconfig output. Keep fixture caches and database storage disposable.
