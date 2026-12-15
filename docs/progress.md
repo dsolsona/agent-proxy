@@ -371,3 +371,15 @@ make check and git diff --check passed. A disposable v1 HTTP subprocess
 exited cleanly on SIGTERM, restarted on the same port and exited on SIGINT.
 Hijack tests use local HTTP handlers. Real kube upgrade and combined process
 coverage follow in task 5. Next run TestReadDaemon and TestCombinedConflicts.
+
+## Unified daemon 4 — combined configuration
+
+TestReadDaemon and TestCombinedConflicts first failed without ReadDaemon.
+Implemented strict v2 sections in stable order, shared validation, endpoint
+and normalized source conflict checks, the combined example and migration.
+All CLI commands now use the daemon reader. Race tests for config and
+cmd/agent-proxy, make check, the rebuilt bin/agent-proxy check -config
+examples/combined.yaml and git diff --check passed. Offline tests use
+missing files, an empty PATH and an occupied port. Reference checks cannot
+detect equal values stored under different names. Next run TestCombinedProcess
+and all six handlers with a synthetic installation grant, then local fixtures.

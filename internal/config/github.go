@@ -27,7 +27,7 @@ func (g *GitHub) validate() error {
 	if g.AppID <= 0 || g.InstallationID <= 0 || !g.PrivateKey.Valid() {
 		return errors.New("github requires positive app_id, installation_id and one valid private_key source")
 	}
-	if !g.Key.Valid() || !g.ClientToken.Valid() || !validPath(g.Cert) {
+	if sameSource(g.Key, g.PrivateKey) || !g.Key.Valid() || !g.ClientToken.Valid() || !validPath(g.Cert) {
 		return errors.New("invalid github credentials")
 	}
 	paths := []string{g.Cert, g.Key.File, g.ClientToken.File}

@@ -3,8 +3,9 @@ package config
 import (
 	"bytes"
 	"errors"
-	"go.yaml.in/yaml/v3"
 	"io"
+
+	"go.yaml.in/yaml/v3"
 )
 
 var invalidYAML = errors.New("invalid configuration structure")
@@ -46,28 +47,8 @@ func legacy(root *yaml.Node) (Config, error) {
 					return Config{}, invalidYAML
 				}
 			case "postgres.resources":
-				if value.Kind != yaml.MappingNode {
+				if !legacyResources(value) {
 					return Config{}, invalidYAML
-				}
-				for k := 1; k < len(value.Content); k += 2 {
-					r := value.Content[k]
-					if r.Kind != yaml.MappingNode {
-						return Config{}, invalidYAML
-					}
-					for l := 0; l < len(r.Content); l += 2 {
-						key, v := r.Content[l], r.Content[l+1]
-						switch key.Value {
-						case "secret":
-							if !wrap(v, "file") {
-								return Config{}, invalidYAML
-							}
-						case "env":
-							key.Value = "secret"
-							if !wrap(v, "env") {
-								return Config{}, invalidYAML
-							}
-						}
-					}
 				}
 			}
 		}
@@ -82,7 +63,7 @@ func legacy(root *yaml.Node) (Config, error) {
 			c.Postgres.Resources[name] = r
 		}
 	}
-	return c.validate()
+	return c, c.validate()
 }
 
 func wrap(n *yaml.Node, kind string) bool {
@@ -91,5 +72,34 @@ func wrap(n *yaml.Node, kind string) bool {
 	}
 	old := *n
 	*n = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: kind}, &old}}
+	return true
+}
+
+func legacyResources(resources *yaml.Node) bool {
+	if resources.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 1; i < len(resources.Content); i += 2 {
+		resource := resources.Content[i]
+		if resource.Kind != yaml.MappingNode {
+			return false
+		}
+		for j := 0; j < len(resource.Content); j += 2 {
+			key, value := resource.Content[j], resource.Content[j+1]
+			var kind string
+			switch key.Value {
+			case "secret":
+				kind = "file"
+			case "env":
+				key.Value = "secret"
+				kind = "env"
+			default:
+				continue
+			}
+			if !wrap(value, kind) {
+				return false
+			}
+		}
+	}
 	return true
 }

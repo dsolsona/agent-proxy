@@ -30,12 +30,12 @@ process working directory, even if the YAML lives elsewhere.
 
 | Field | Meaning |
 | --- | --- |
-| `version` | Set to `1`. |
+| `version` | Use `2` for one or more sections. Version `1` accepts one. |
 | `worker` | Required label for audit logs. It provides no authentication. |
-| `listen` | Local IPv4 address and nonzero port. Avoid collisions between processes. |
+| `listen` | Local IPv4 address and nonzero port. Choose a distinct endpoint for each section. |
 | `peer` | Exact source IPv4 address the listener accepts. Processes can share this address. |
 
-Add one mode section at the top level. The examples use these ports.
+Add each enabled mode once at the top level. The examples use these ports.
 
 | Section | Port | Client needs | Gateway keeps |
 | --- | --- | --- | --- |
@@ -45,6 +45,37 @@ Add one mode section at the top level. The examples use these ports.
 | [postgres](postgresql.md) | 3132 | ap, control token and local database password | Upstream password and database CA |
 | [mcp](mcp.md) | 3133 | Endpoint and local bearer token | Tool assignments and backend access |
 | [github](github.md) | 3134 | ap, public CA and local CONNECT password | App signing key, installation tokens and TLS key |
+
+## Migrate two v1 files
+
+Keep the v1 files for rollback. To combine [HTTP](../examples/local.yaml)
+and [PostgreSQL](../examples/postgres.yaml), copy
+[combined.yaml](../examples/combined.yaml) to `.local/config.yaml` and
+remove the entire `github` section. Keep one `version: 2` and one `worker`
+label. Copy each old `listen` and `peer` under its mode, then transfer the
+policy, including your HTTP ports and allowlist. Use the same working directory.
+
+Convert secret paths to mappings such as `control: {file: .local/control}`.
+For a database resource change the old `env: DB_PASSWORD` to
+`secret: {env: DB_PASSWORD}`. For a password file use
+`secret: {file: .local/upstream}` and remove any formatting newline.
+V2 preserves every upstream password byte. V1 still trims password files.
+Public certificates, pinned client certificates and CAs stay plain paths.
+
+Check offline, stop the previous processes, then start the combined gateway.
+
+```sh
+bin/agent-proxy check -config .local/config.yaml
+bin/agent-proxy serve -config .local/config.yaml
+```
+
+Keep client endpoints unchanged. Never copy the combined file to a client.
+Omit unused sections entirely. Null values, aliases, merge keys, mixed schemas
+and duplicate fields fail validation. Reserve all assigned PostgreSQL ports,
+including idle ones. No configured backend may point to a daemon endpoint.
+Client secrets must use distinct sources from each other and from host keys
+and credentials. The checker compares references, including cleaned absolute
+file paths. It cannot detect symlinks or equal values behind different sources.
 
 ## Decide where to run it
 
@@ -65,7 +96,7 @@ local secrets between clients. Keep private files out of Git. Ignoring
 
 | Symptom | First check |
 | --- | --- |
-| `dedicated loopback listener required` | Use `127.0.0.1` for both addresses and remove other mode sections. |
+| `dedicated loopback listener required` | Use `127.0.0.1` for both addresses in the affected section. |
 | Config passes but startup fails | Check port ownership, working directory, file permissions and certificate names. |
 | Connection refused | Check that the gateway is running in the expected network namespace and that its port matches the client. |
 | Denied request | Match the audit event to the requested operation and check the local credential and upstream role. |

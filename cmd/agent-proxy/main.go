@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -17,13 +18,13 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(os.Args[1:], logger); err != nil {
+	if err := run(os.Args[1:], logger, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, logger *slog.Logger) error {
+func run(args []string, logger *slog.Logger, out io.Writer) error {
 	if len(args) == 0 || args[0] != "check" && args[0] != "serve" && args[0] != "kubeconfig" {
 		return errors.New("usage: agent-proxy {check|serve|kubeconfig} -config FILE")
 	}
@@ -40,18 +41,23 @@ func run(args []string, logger *slog.Logger) error {
 		return err
 	}
 	defer file.Close()
-	cfg, err := config.Read(file)
+	modes, err := config.ReadDaemon(file)
 	if err != nil {
 		return err
 	}
 	if args[0] == "check" {
-		fmt.Println("configuration valid")
+		fmt.Fprintln(out, "configuration valid")
 		return nil
 	}
 	if args[0] == "kubeconfig" {
-		return kube.Write(os.Stdout, cfg)
+		for _, cfg := range modes {
+			if cfg.Kube != nil {
+				return kube.Write(out, cfg)
+			}
+		}
+		return errors.New("kube listener required")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	return gateway.Run(ctx, []config.Config{cfg}, logger)
+	return gateway.Run(ctx, modes, logger)
 }

@@ -1,0 +1,33 @@
+version: 2
+worker: coding
+http:
+  listen: 127.0.0.1:3128
+  peer: 127.0.0.1
+  mode: allowlist
+  ports: [443]
+  allow: [example.com]
+postgres:
+  listen: 127.0.0.1:3132
+  peer: 127.0.0.1
+  control: {file: .local/control}
+  password: {file: .local/client-password}
+  first: 15432
+  last: 15439
+  resources:
+    staging:
+      server: 127.0.0.1:5432
+      ca: .local/postgres.pem
+      role: reader
+      database: app
+      secret: {env: STAGING_PASSWORD}
+github:
+  listen: 127.0.0.1:3134
+  peer: 127.0.0.1
+  cert: .local/github-server.pem
+  key: {file: .local/github-server.key}
+  client_token: {file: .local/github-client}
+  app_id: 123456
+  installation_id: 789012
+  private_key: {keyring: {service: agent-proxy, account: github-app}}
+  repositories: [dsolsona/agent-proxy]
+  permissions: {contents: write, pull_requests: write, issues: read}

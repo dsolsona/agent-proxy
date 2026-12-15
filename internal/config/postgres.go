@@ -4,7 +4,6 @@ import (
 	"errors"
 	"maps"
 	"net/netip"
-
 	"slices"
 	"strings"
 	"time"
@@ -26,7 +25,7 @@ type Resource struct {
 }
 
 func (p *Postgres) validate(listen netip.AddrPort) error {
-	if !p.Control.Valid() || !p.Password.Valid() || p.Control == p.Password || len(p.Resources) == 0 || p.Idle < 0 || p.First > p.Last || p.First == 0 && p.Last != 0 {
+	if !p.Control.Valid() || !p.Password.Valid() || strings.HasPrefix(p.Control.Env, "PG") || strings.HasPrefix(p.Password.Env, "PG") || len(p.Resources) == 0 || p.Idle < 0 || p.First > p.Last || p.First == 0 && p.Last != 0 {
 		return errors.New("invalid postgres policy")
 	}
 	if p.Idle == 0 {
@@ -34,7 +33,7 @@ func (p *Postgres) validate(listen netip.AddrPort) error {
 	}
 	used := map[uint16]bool{listen.Port(): true}
 	for name, r := range p.Resources {
-		if !Name(name) || !Endpoint(r.Server) || r.Server == listen || !Name(r.Role) || !Name(r.Database) || r.CA == "" || !r.Secret.Valid() || r.Port == 0 && p.First == 0 || used[r.Port] {
+		if !Name(name) || !Endpoint(r.Server) || r.Server == listen || !Name(r.Role) || !Name(r.Database) || !validPath(r.CA) || !r.Secret.Valid() || r.Port == 0 && p.First == 0 || used[r.Port] {
 			return errors.New("invalid postgres resource")
 		}
 		if strings.HasPrefix(r.Secret.Env, "PG") {

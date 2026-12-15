@@ -3,7 +3,6 @@ package config
 
 import (
 	"errors"
-
 	"io"
 	"net/netip"
 	"path/filepath"
@@ -43,98 +42,110 @@ type Policy struct {
 }
 
 func Read(r io.Reader) (Config, error) {
-	root, err := document(r)
+	modes, err := ReadDaemon(r)
 	if err != nil {
 		return Config{}, err
 	}
-	return legacy(root)
+	if len(modes) != 1 {
+		return Config{}, errors.New("one listener required")
+	}
+	return modes[0], nil
 }
-func (c Config) validate() (Config, error) {
+
+func (c Config) validate() error {
 	if c.Worker == "" {
-		return Config{}, errors.New("worker required")
+		return errors.New("worker required")
 	}
 	local := c.Listen.Addr()
 	for _, a := range []netip.Addr{local, c.Peer} {
 		if !a.Is4() || !(a.IsLoopback() || a.IsPrivate()) {
-			return Config{}, errors.New("listen and peer require explicit private or loopback IPv4 addresses")
+			return errors.New("listen and peer require explicit private or loopback IPv4 addresses")
 		}
 	}
 	if c.Listen.Port() == 0 || local.IsLoopback() != c.Peer.IsLoopback() {
-		return Config{}, errors.New("invalid listener port or incompatible peer")
+		return errors.New("invalid listener port or incompatible peer")
 	}
 	p := c.HTTP
 	if c.Cloud != nil || c.Kube != nil || c.Postgres != nil || c.MCP != nil || c.GitHub != nil {
 		if c.Listen.Addr().String() != "127.0.0.1" || c.Peer != local || p.Mode != "" || p.Ports != nil || p.Allow != nil || p.Deny != nil || p.Block != nil {
-			return Config{}, errors.New("dedicated loopback listener required")
+			return errors.New("dedicated loopback listener required")
 		}
 		if c.GitHub != nil {
 			if c.Cloud != nil || c.Kube != nil || c.Postgres != nil || c.MCP != nil {
-				return Config{}, errors.New("multiple listeners")
+				return errors.New("multiple listeners")
 			}
-			return c, c.GitHub.validate()
+			return c.GitHub.validate()
 		}
 		if c.MCP != nil {
 			if c.Cloud != nil || c.Kube != nil || c.Postgres != nil {
-				return Config{}, errors.New("multiple listeners")
+				return errors.New("multiple listeners")
 			}
-			return c, c.MCP.validate(c.Listen)
+			return c.MCP.validate(c.Listen)
 		}
 		if db := c.Postgres; db != nil {
 			if c.Cloud != nil || c.Kube != nil {
-				return Config{}, errors.New("multiple listeners")
+				return errors.New("multiple listeners")
 			}
-			return c, db.validate(c.Listen)
+			return db.validate(c.Listen)
 		}
 		if k := c.Kube; k != nil {
-			if k.Cert == "" || !k.Key.Valid() || k.Client == "" || k.Cert == k.Client || k.Cert == k.Key.File || k.Key.File == k.Client {
-				return Config{}, errors.New("kube requires distinct gateway cert, key and client certificate")
+			if !validPath(k.Cert) || !k.Key.Valid() || !validPath(k.Client) || k.Cert == k.Client || k.Cert == k.Key.File || k.Key.File == k.Client {
+				return errors.New("kube requires distinct gateway cert, key and client certificate")
 			}
-			if c.Cloud != nil || !Name(k.Context) || k.CA == "" || !k.Token.Valid() || !Endpoint(k.Server) || k.Server == c.Listen {
-				return Config{}, errors.New("invalid dedicated kube context")
+			if c.Cloud != nil || !Name(k.Context) || !validPath(k.CA) || !k.Token.Valid() || !Endpoint(k.Server) || k.Server == c.Listen {
+				return errors.New("invalid dedicated kube context")
 			}
-			return c, nil
+			return nil
 		}
-		if !c.Cloud.Password.Valid() || c.Cloud.Password == c.Cloud.Token || c.Cloud.Password == c.Cloud.Key || c.Cloud.Cert == "" || !c.Cloud.Key.Valid() || (c.Cloud.Refresh == "" && !c.Cloud.Token.Valid()) || (c.Cloud.Refresh != "" && c.Cloud.Token != (SecretSource{})) || c.Cloud.Refresh != "" && !filepath.IsAbs(c.Cloud.Refresh) {
-			return Config{}, errors.New("cloud requires cert, key, a separate client password and exactly one token source or absolute refresh program")
+		cloud := c.Cloud
+		if !cloud.Password.Valid() || !validPath(cloud.Cert) || !cloud.Key.Valid() {
+			return errors.New("cloud requires cert, key and a separate client password")
 		}
-		return c, nil
+		if cloud.Refresh == "" {
+			if !cloud.Token.Valid() {
+				return errors.New("cloud requires a token or refresh program")
+			}
+		} else if !validPath(cloud.Refresh) || !filepath.IsAbs(cloud.Refresh) || cloud.Token != (SecretSource{}) {
+			return errors.New("cloud.refresh must be absolute and excludes cloud.token")
+		}
+		return nil
 	}
 	if len(p.Ports) == 0 || slices.Contains(p.Ports, 0) {
-		return Config{}, errors.New("http.ports requires nonzero ports")
+		return errors.New("http.ports requires nonzero ports")
 	}
 	switch p.Mode {
 	case "allowlist":
 		if len(p.Allow) == 0 {
-			return Config{}, errors.New("empty allowlist")
+			return errors.New("empty allowlist")
 		}
 	case "denylist":
 		if len(p.Deny) == 0 && len(p.Block) == 0 || len(p.Allow) > 0 {
-			return Config{}, errors.New("denylist requires deny or block and no allow")
+			return errors.New("denylist requires deny or block and no allow")
 		}
 	case "allow_all":
 		if len(p.Allow)+len(p.Deny) != 0 {
-			return Config{}, errors.New("allow_all excludes domain rules")
+			return errors.New("allow_all excludes domain rules")
 		}
 	default:
-		return Config{}, errors.New("unknown http.mode")
+		return errors.New("unknown http.mode")
 	}
 	for _, rules := range [][]string{p.Allow, p.Deny} {
 		for _, rule := range rules {
 			name, wild := strings.CutPrefix(rule, "*.")
 			if !ValidHost(name) || rule != strings.ToLower(rule) {
-				return Config{}, errors.New("invalid lowercase host rule")
+				return errors.New("invalid lowercase host rule")
 			}
 			if _, err := netip.ParseAddr(name); wild && err == nil {
-				return Config{}, errors.New("wildcard requires a DNS suffix")
+				return errors.New("wildcard requires a DNS suffix")
 			}
 		}
 	}
 	for _, prefix := range p.Block {
 		if !prefix.Addr().Is4() || prefix != prefix.Masked() {
-			return Config{}, errors.New("block requires canonical IPv4 networks")
+			return errors.New("block requires canonical IPv4 networks")
 		}
 	}
-	return c, nil
+	return nil
 }
 
 func ValidHost(name string) bool {

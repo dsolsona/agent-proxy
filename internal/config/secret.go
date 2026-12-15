@@ -3,6 +3,8 @@ package config
 import (
 	"regexp"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 type SecretSource struct {
@@ -50,3 +52,12 @@ func (k SecretSource) Valid() bool {
 }
 
 func validPath(s string) bool { return strings.TrimSpace(s) != "" && !strings.ContainsRune(s, 0) }
+
+// Count keys before decoding so an empty second source cannot be ignored.
+func (s *SecretSource) UnmarshalYAML(n *yaml.Node) error {
+	type raw SecretSource
+	if n.Kind != yaml.MappingNode || len(n.Content) != 2 || strict(n, (*raw)(s)) != nil || !s.Valid() {
+		return invalidYAML
+	}
+	return nil
+}
