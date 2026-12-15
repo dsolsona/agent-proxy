@@ -59,6 +59,9 @@ func run(args []string, logger *slog.Logger) error {
 	if args[0] == "kubeconfig" {
 		return kube.Write(os.Stdout, cfg)
 	}
+	if cfg.GitHub != nil {
+		return errors.New("github serving unavailable")
+	}
 	server := http.Server{
 		Addr: cfg.Listen.String(), Handler: proxy.New(cfg, logger),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 60 * time.Second,

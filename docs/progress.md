@@ -118,3 +118,12 @@ PullRequestForBranch and PullRequestCreate. No viewer lookup. Documents
 recorded without variables. The probe was for discovery only. Full Git CGI,
 authenticated denials and write assertions follow with the gateway.
 Next run go test ./internal/config ./internal/secrets.
+
+## GitHub B — offline policy and RSA files
+
+The example initially failed with unknown github and the key test lacked
+Key. go test ./internal/config ./internal/secrets, make check and git diff
+--check passed with absent example credentials, negative policy tests and
+generated PKCS#1 and PKCS#8 keys. Require RSA >=2048 bits. Provider references
+validate offline but helpers and serve fail closed pending implementation.
+Next run go test -race ./internal/githubapp for grant validation.
