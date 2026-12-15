@@ -1,6 +1,6 @@
 # Working on agent-proxy
 
-Build a small local gateway for untrusted agents in Firecracker workers. Read
+Build a standalone local gateway for AI agents. Keep VM integration optional. Read
 README.md and docs/roadmap.md before picking up work. Preserve the stock CLI
 experience and keep upstream credentials on the host.
 
@@ -29,9 +29,9 @@ experience and keep upstream credentials on the host.
 
 ## Trust boundaries
 
-- Treat every guest byte as untrusted, including client options and headers.
-  Authorize on the host. Bind each worker to its assigned interface and peer
-  through host firewall policy. Never treat the wrapper as enforcement.
+- Treat every client byte as untrusted, including client options and headers.
+  Authorize at the proxy. Keep the default listener on loopback. Never treat
+  a wrapper, source IP or audit label as proof of client identity.
 - Check destinations before dialing. Dial exactly the validated IP. Never use
   ambient proxies, silently fall back to direct access or follow redirects with
   credentials. Separate ordinary tunnels from authenticated cloud traffic.

@@ -1,12 +1,12 @@
 # agent-proxy
 
-A local gateway for agents in Firecracker workers. The first implementation
-forwards HTTP and tunnels HTTPS with CONNECT. It runs one process per worker,
+A standalone local gateway for AI agents. The first implementation
+forwards HTTP and tunnels HTTPS with CONNECT. It runs one listener per process,
 with one YAML policy and an exact IPv4 peer check. It runs in the foreground
 and writes JSON decision logs to stderr.
 
 **Status** — Development preview. Use the loopback example for evaluation.
-Worker firewall integration and live network verification are pending. Cloud
+Live network verification is pending. Cloud
 authentication, kubectl, databases and MCP are planned in [the roadmap](docs/roadmap.md).
 
 ## Try it
@@ -57,24 +57,25 @@ without opening a socket. Stop the foreground process with Ctrl-C.
   themselves contain sensitive data. Protect logs accordingly. An allow entry
   records policy evaluation before the upstream connection succeeds.
 
-## Firecracker deployment checklist
+## Running standalone
 
-This repo makes no host firewall changes. The existing microvm-helper default
-permits direct internet access and rejects new guest connections to the host.
-**Setting proxy variables alone leaves direct egress available.**
+The proxy runs without a VM, a launcher or firewall privileges. To route
+standard clients through the example instance, start them in a shell with
 
-1. Assign a worker its own gateway listener and set `peer` to its guest IPv4
-   address. Use the actual allocated pair. The worker label is for logging.
-2. In the launcher, before guest startup, restrict incoming traffic by TAP,
-   source IP, destination gateway and TCP port. Reject other worker-initiated
-   host connections and direct forwarding including DNS, UDP and IPv6. Preserve
-   replies for host management traffic. Keep these restrictions active on
-   proxy failure. An IP check alone cannot establish worker identity.
-3. Set HTTP_PROXY, HTTPS_PROXY and lowercase equivalents to the gateway's
-   HTTP URL inside the guest. Keep host secrets out of the guest.
-4. Verify allowed and denied requests, cross-worker rejection, direct egress
-   failure with proxy variables removed and failure after stopping the proxy.
-   Tear down the listener before releasing the worker's network slot.
+```sh
+export http_proxy=http://127.0.0.1:3128
+export https_proxy="$http_proxy"
+export HTTPS_PROXY="$https_proxy"
+```
+
+The policy applies only to traffic sent through the proxy. A process with
+direct network access can ignore proxy settings. If the agent must have no
+other network path, enforce that separately in its runtime.
+
+The `worker` field labels audit events. The `peer` check compares the source
+IPv4 address. Other processes on the same host can also use a loopback
+listener. Use separate trust boundaries for mutually untrusted clients.
+For a private network, restrict access to the listener at the host firewall.
 
 ## Development
 
