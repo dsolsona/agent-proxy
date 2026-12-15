@@ -170,3 +170,11 @@ go test -race ./internal/githubapp, make check and git diff --check passed,
 including changed documents, duplicate fields, foreign nodes, pagination,
 redirects, 304 and throttling. No live App or GitHub validation. Next run
 go test -race ./internal/secrets for platform and cloud providers.
+
+## GitHub B follow-up — Secret Service
+
+Missing provider test failed before implementation. go test -race
+./internal/secrets, make check and git diff --check passed with a disposable
+secret-tool executable, generated RSA PEM, missing executable, oversized
+output, diagnostic redaction and non-RSA denial. Linux Secret Service only.
+No real keyring accessed. Next test fake AWS and GCP secret CLIs.

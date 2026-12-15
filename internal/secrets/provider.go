@@ -1,0 +1,68 @@
+package secrets
+
+import (
+	"agent-proxy/internal/config"
+	"bytes"
+	"context"
+	"crypto/rsa"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type boundedOutput struct{ bytes.Buffer }
+
+func (b *boundedOutput) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > maxKey {
+		return 0, invalid
+	}
+	return b.Buffer.Write(p)
+}
+
+func provider(ctx context.Context, s config.KeySource, dirs ...string) (*rsa.PrivateKey, error) {
+	if !s.Valid() {
+		return nil, invalid
+	}
+	var name string
+	var args []string
+	switch {
+	case s.Keyring != nil:
+		name = "secret-tool"
+		args = []string{"lookup", "service", s.Keyring.Service, "account", s.Keyring.Account}
+	default:
+		return nil, errors.New("github.private_key provider unavailable")
+	}
+	var path string
+	for _, d := range dirs {
+		if p, err := exec.LookPath(filepath.Join(d, name)); err == nil {
+			path = p
+			break
+		}
+	}
+	if path == "" {
+		return nil, errors.New("github.private_key requires " + name)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.WaitDelay = time.Second
+	// Retain host identity settings, with a fixed executable search path.
+	for _, e := range os.Environ() {
+		key, _, _ := strings.Cut(e, "=")
+		switch strings.ToUpper(key) {
+		case "PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME":
+			continue
+		}
+		cmd.Env = append(cmd.Env, e)
+	}
+	cmd.Env = append(cmd.Env, "PATH=/usr/local/bin:/usr/bin:/bin")
+	var out boundedOutput
+	cmd.Stdout = &out
+	if cmd.Run() != nil {
+		return nil, errors.New("github.private_key lookup failed via " + name)
+	}
+	return parse(out.Bytes())
+}

@@ -36,7 +36,7 @@ func Key(ctx context.Context, s config.KeySource) (*rsa.PrivateKey, error) {
 	case s.Env != "":
 		data = []byte(os.Getenv(s.Env))
 	default:
-		return nil, errors.New("github.private_key provider unavailable")
+		return provider(ctx, s, "/usr/local/bin", "/usr/bin", "/bin")
 	}
 	return parse(data)
 }
