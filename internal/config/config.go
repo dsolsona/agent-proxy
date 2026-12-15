@@ -24,6 +24,7 @@ type Config struct {
 }
 
 type Kube struct {
+	GenerateClient            bool `yaml:"-"`
 	Context, CA, Cert, Client string
 	Token, Key                SecretSource
 	Server                    netip.AddrPort

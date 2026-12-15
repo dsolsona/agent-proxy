@@ -4,3 +4,6 @@
 /.env
 *.key
 *.pem
+.config/agent-proxy/
+agent-proxy/operator/
+agent-proxy/client/

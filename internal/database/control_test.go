@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"net/http/httptest"
@@ -130,5 +131,33 @@ func TestPin(t *testing.T) {
 		if pin([]netip.Addr{ip, netip.MustParseAddr(bad)}, 5432, excluded).IsValid() {
 			t.Error(bad)
 		}
+	}
+}
+
+func TestDNSDial(t *testing.T) {
+	t.Setenv("TEST_UPSTREAM", "synthetic")
+	r := config.Resource{Host: "db.example.org", UpstreamPort: 6432, SystemRoots: true, Secret: config.SecretSource{Env: "TEST_UPSTREAM"}}
+	queries, dials := 0, 0
+	lookup := func(_ context.Context, network, name string) ([]netip.Addr, error) {
+		queries++
+		if network != "ip4" || name != "db.example.org." {
+			t.Fatal("relative query")
+		}
+		return []netip.Addr{netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("10.0.0.6")}, nil
+	}
+	dial := func(_ context.Context, network, addr string) (net.Conn, error) {
+		dials++
+		if network != "tcp4" || addr != "10.0.0.5:6432" {
+			t.Fatal("not pinned")
+		}
+		return nil, net.ErrClosed
+	}
+	c := upstreamConfig(t.Context(), r, nil, lookup, dial)
+	if c == nil || c.TLSConfig == nil || c.TLSConfig.InsecureSkipVerify || c.TLSConfig.ServerName != r.Host || len(c.Fallbacks) != 0 {
+		t.Fatal("unsafe TLS settings")
+	}
+	c.DialFunc(t.Context(), "tcp", "other.invalid:5432")
+	if queries != 1 || dials != 1 {
+		t.Fatal("unexpected resolution")
 	}
 }

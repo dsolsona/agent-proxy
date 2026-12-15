@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -50,6 +51,13 @@ cloud:
 	}
 	run(true, "init")
 	run(false, "init", "--keyring")
+	if e = os.Chmod(op+"cloud.password", 0644); e != nil {
+		t.Fatal(e)
+	}
+	run(false, "init")
+	if e = os.Chmod(op+"cloud.password", 0600); e != nil {
+		t.Fatal(e)
+	}
 	for _, path := range []string{op + "cloud.password", client + "cloud.password"} {
 		b, e := os.ReadFile(path)
 		if e != nil || !bytes.Equal(first, b) {
@@ -115,7 +123,7 @@ func TestProvisionedClients(t *testing.T) {
 		t.Fatal(e, string(b))
 	}
 	var listeners []net.Listener
-	for range 6 {
+	for range 5 {
 		l, e := net.Listen("tcp4", "127.0.0.1:0")
 		if e != nil {
 			t.Fatal(e)
@@ -147,6 +155,7 @@ cloud:
 	write("psql", `#!/bin/sh
 test -z "$PGPASSWORD$PGOPTIONS$UPSTREAM" && test "$PGHOST" = 127.0.0.1 && test "$PGUSER:$PGDATABASE" = reader:app &&
 grep -q "^127.0.0.1:$PGPORT:app:reader:" "$PGPASSFILE" || exit 2
+trap 'exit 38' TERM
 echo ready
 read line
 echo "$line"
@@ -217,6 +226,28 @@ test -n "$CLOUDSDK_PROXY_PASSWORD" && test -f "$CLOUDSDK_CORE_CUSTOM_CA_CERTS_FI
 				t.Fatal("exit status")
 			}
 		}
+	}
+	interrupted := cmd("psql", "staging")
+	pipe, e := interrupted.StdinPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer pipe.Close()
+	stdout, e := interrupted.StdoutPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = interrupted.Start(); e != nil {
+		t.Fatal(e)
+	}
+	if line, _ := bufio.NewReader(stdout).ReadString('\n'); line != "ready\n" {
+		t.Fatal("signal setup")
+	}
+	if e = interrupted.Process.Signal(syscall.SIGTERM); e != nil {
+		t.Fatal(e)
+	}
+	if interrupted.Wait() == nil || interrupted.ProcessState.ExitCode() != 38 {
+		t.Fatal("signal not forwarded")
 	}
 	one, two := launch(), launch()
 	one()

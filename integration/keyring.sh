@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-if [[ -v DBUS_SESSION_BUS_ADDRESS || -v GNOME_KEYRING_CONTROL || -v GNOME_KEYRING_PID || -S ${XDG_RUNTIME_DIR:-/run/user/$UID}/bus ]]; then
+if [[ -v DBUS_SESSION_BUS_ADDRESS || -v DBUS_STARTER_ADDRESS || -v DBUS_SESSION_BUS_PID || -v GNOME_KEYRING_CONTROL || -v GNOME_KEYRING_PID || -S ${XDG_RUNTIME_DIR:-/run/user/$UID}/bus ]]; then
     echo 'Refusing an existing user session' >&2
     exit 1
 fi
@@ -17,7 +17,7 @@ mcp:
   servers:
     test: {address: 127.0.0.1:8101, tools: [test]}
 YAML
-go test -race -tags keyringfixture -c -o "$d/test" ./internal/gateway
+go test -race -tags keyringfixture -c -o "$d/" ./internal/{gateway,database,cloud,githubapp}
 cat >"$d/bus.conf" <<XML
 <busconfig><type>session</type><listen>unix:path=$d/bus</listen>
 <policy context="default"><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy>
@@ -37,5 +37,7 @@ env -i HOME="$d" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$d/run" XDG_CONFIG_HOME="$d
     ./ap status
     ./ap stop
     trap - EXIT
-    ./test -test.run "^TestDisposableKeyring$" -test.timeout 45s -test.v
+    for pkg in database cloud githubapp gateway; do
+        "./$pkg.test" -test.run "^TestDisposableKeyring$" -test.timeout 45s -test.v
+    done
 '

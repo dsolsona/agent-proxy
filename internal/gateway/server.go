@@ -157,10 +157,6 @@ func RunReady(ctx context.Context, modes []config.Config, l *slog.Logger, ready 
 	return supervise(ctx, modes, l, net.Listen, nil, ready)
 }
 
-func run(parent context.Context, modes []config.Config, l *slog.Logger, listen func(string, string) (net.Listener, error), tr http.RoundTripper) error {
-	return supervise(parent, modes, l, listen, tr, nil)
-}
-
 func supervise(parent context.Context, modes []config.Config, l *slog.Logger, listen func(string, string) (net.Listener, error), tr http.RoundTripper, ready func()) error {
 	if len(modes) == 0 {
 		return errors.New("no listeners")

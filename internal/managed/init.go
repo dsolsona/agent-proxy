@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/intercept"
 	"agent-proxy/internal/kube"
 	"agent-proxy/internal/secrets"
 )
@@ -25,8 +26,9 @@ import (
 var invalid = errors.New("invalid or incomplete managed state")
 
 type manifest struct {
-	Config, Directory, Prefix string
-	Digest                    [32]byte
+	Config, Directory, Prefix, ClientKey string
+	Files                                []string
+	Digest                               [32]byte
 }
 
 func private(dir string) bool {
@@ -34,14 +36,27 @@ func private(dir string) bool {
 	return err == nil && info.IsDir() && info.Mode().Perm() == 0700 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid())
 }
 
+func privateFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0600 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid()) && info.Size() > 0
+}
+
 func load(root string) (manifest, error) {
 	var m manifest
-	if !private(root) || !private(root+"/operator") {
+	if !private(root) || !private(root+"/operator") || !privateFile(root+"/operator/state") {
 		return m, invalid
 	}
 	b, err := os.ReadFile(root + "/operator/state")
 	if err != nil || json.Unmarshal(b, &m) != nil || !filepath.IsAbs(m.Directory) || !filepath.IsAbs(m.Config) {
 		return m, invalid
+	}
+	if len(m.Files) == 0 {
+		return m, invalid
+	}
+	for _, name := range m.Files {
+		if !filepath.IsLocal(name) || strings.HasPrefix(name, "operator/") && !privateFile(root+"/"+name) {
+			return m, invalid
+		}
 	}
 	return m, nil
 }
@@ -69,14 +84,25 @@ func Init(ctx context.Context, path string, ring bool, clientKey string) error {
 	if err != nil {
 		return errors.New("configuration unavailable")
 	}
-	m := manifest{Config: path, Directory: cwd, Digest: sha256.Sum256(b)}
+	if clientKey != "" {
+		clientKey, err = filepath.Abs(clientKey)
+		if err != nil {
+			return invalid
+		}
+	}
+	m := manifest{Config: path, ClientKey: clientKey, Directory: cwd, Digest: sha256.Sum256(b)}
 	if _, err = os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
 		old, err := load(root)
 		if err != nil || !private(root+"/client") || ring != (old.Prefix != "") {
 			return invalid
 		}
-		m.Prefix = old.Prefix
-		if old != m {
+		for _, name := range old.Files {
+			file := root + "/" + name
+			if !private(filepath.Dir(file)) || !privateFile(file) {
+				return invalid
+			}
+		}
+		if old.ClientKey != m.ClientKey || old.Config != m.Config || old.Directory != m.Directory || old.Digest != m.Digest {
 			return errors.New("existing initialization differs")
 		}
 		return nil
@@ -131,6 +157,24 @@ func Init(ctx context.Context, path string, ring bool, clientKey string) error {
 		if e != nil {
 			return e
 		}
+		text := strings.TrimSpace(string(value))
+		if len(text) < 32 || strings.ContainsAny(text, "\x00\r\n") {
+			return invalid
+		}
+		switch name {
+		case "cloud.password", "github.password":
+			if _, e = intercept.Password(value); e != nil {
+				return e
+			}
+		case "postgres.password":
+			if text == strings.TrimSpace(string(files[client+"postgres.control"])) {
+				return invalid
+			}
+		default:
+			if !secrets.ValidBearer(text) {
+				return invalid
+			}
+		}
 		files[client+name] = value
 		return nil
 	}
@@ -175,7 +219,7 @@ func Init(ctx context.Context, path string, ring bool, clientKey string) error {
 			if err = server("kube", k.Cert, k.Key, "kube/"+k.Context+"-gateway.pem"); err != nil {
 				return err
 			}
-			if k.Client == root+"/operator/client.pem" && c.Version == 3 {
+			if k.GenerateClient {
 				if clientKey != "" {
 					return invalid
 				}
@@ -186,6 +230,7 @@ func Init(ctx context.Context, path string, ring bool, clientKey string) error {
 				files[op+"client.pem"], files[base+".pem"], files[base+".key"] = cert, cert, key
 			} else {
 				pair, e := tls.LoadX509KeyPair(k.Client, clientKey)
+				clientKey = ""
 				if e != nil {
 					return errors.New("supply matching --client-key for explicit kube client pin")
 				}
@@ -215,6 +260,12 @@ func Init(ctx context.Context, path string, ring bool, clientKey string) error {
 		if err != nil {
 			return err
 		}
+	}
+	if clientKey != "" {
+		return errors.New("unexpected kube client key")
+	}
+	for name := range files {
+		m.Files = append(m.Files, strings.TrimPrefix(name, tmp+"/"))
 	}
 	files[op+"state"], err = json.Marshal(m)
 	if err != nil {

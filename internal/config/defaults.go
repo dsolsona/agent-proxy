@@ -116,6 +116,7 @@ func (d Defaults) expand(root *yaml.Node, v daemon[connections]) (daemon[Postgre
 			return out, err
 		}
 		if field(field(root, "kube"), "client") == nil {
+			k.GenerateClient = true
 			k.Client = d.operator + "/client.pem"
 		}
 	}

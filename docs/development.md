@@ -6,8 +6,9 @@
 
 Use Linux, Go 1.27.1 or newer, Make and a C toolchain for the race detector.
 Run `make fmt` after Go edits. Run `make check` to build both binaries, run
-race tests, check formatting, run vet and validate every example. Initial
-module downloads may need network access.
+race tests, check formatting, run vet and validate every example. Run
+`go mod download` separately on a fresh guest. The check target disables
+module and toolchain downloads and clears integration switches.
 
 `TestCombinedProcess` builds temporary CLI binaries and runs HTTP, MCP
 and PostgreSQL in one subprocess. The child binaries use ordinary Go builds.

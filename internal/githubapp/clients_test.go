@@ -3,6 +3,7 @@ package githubapp
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -16,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-proxy/internal/config"
 )
 
 // Only a public certificate, local password, ap and a socket enter the client.
@@ -118,7 +121,7 @@ func TestClients(t *testing.T) {
 	var compressed atomic.Bool
 	backend := &cgi.Handler{Path: git("", "--exec-path") + "/git-http-backend", Dir: dir, Env: []string{"GIT_PROJECT_ROOT=" + dir, "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=fixture", "HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1"}}
 	var created atomic.Bool
-	f := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f := setupWith(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "github.com" {
 			fakeAPI(t, w, r, &created)
 			return
@@ -138,8 +141,9 @@ func TestClients(t *testing.T) {
 			r.TransferEncoding = nil
 		}
 		backend.ServeHTTP(w, r)
-	}))
-	run := clients(t, f.proxy.Listener.Addr().String(), filepath.Join(filepath.Dir(f.cfg.Cert), "ca"), f.cfg.ClientToken.File)
+	}), provisionGitHub)
+	client := filepath.Join(filepath.Dir(f.cfg.Cert), "..", "client")
+	run := clients(t, f.proxy.Listener.Addr().String(), client+"/github.pem", client+"/github.password")
 	t.Log(run(true, "git --version; gh --version"))
 	run(false, "ap git ls-remote https://github.com/demo/private.git")
 	run(true, "ap git clone https://github.com/demo/project.git")
@@ -169,7 +173,11 @@ func TestClients(t *testing.T) {
 	if bare("rev-parse", "topic") != sha || f.mints.Load() != 2 {
 		t.Fatal("renewed push")
 	}
-	if strings.Contains(local("ap git config --list"), strings.Repeat("ab", 32)) {
+	pass, err := os.ReadFile(client + "/github.password")
+	if err != nil || len(pass) != 64 {
+		t.Fatal("fixture password")
+	}
+	if strings.Contains(local("ap git config --list"), string(pass)) {
 		t.Fatal("local proxy password exposed in Git config")
 	}
 	if local("ap git remote get-url origin") != "https://github.com/demo/project.git" {
@@ -276,4 +284,38 @@ func expectedQuery(t *testing.T, operation string) string {
 		return ""
 	}
 	return strings.Join(strings.Fields(string(b)), " ")
+}
+
+// Use the real managed leaf and local credential with the synthetic grant.
+func provisionGitHub(t *testing.T, c *config.GitHub) tls.Certificate {
+	t.Helper()
+	d := t.TempDir()
+	path := d + "/policy"
+	if err := os.WriteFile(path, []byte(`version: 3
+github:
+  app_id: 12
+  installation_id: 34
+  private_key: {env: UNUSED}
+  repositories: [demo/project]
+  permissions: {contents: read}
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "../../bin/ap", "init", "-config", path)
+	cmd.Env = []string{"HOME=" + d}
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	base := d + "/.config/agent-proxy/"
+	c.Cert = base + "operator/github.pem"
+	c.Key.File = base + "operator/github.key"
+	c.ClientToken.File = base + "operator/github.password"
+	if err := os.Link(base+"client/github.pem", base+"operator/ca"); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := tls.LoadX509KeyPair(c.Cert, c.Key.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
 }

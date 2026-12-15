@@ -47,11 +47,13 @@ experience and keep upstream credentials on the host.
 
 ## Local acceptance
 
-- Verify the v1 examples and combined v2 document offline. Keep credentials
+- Verify v1, combined v2 and minimal v3 offline. Prepare modules with
+  go mod download before make check on a fresh guest. Keep credentials
   on the trusted side. Preserve independent listener policies, atomic startup,
   shared shutdown and per-consumer secret rotation. Test the real subprocess
   and all six handlers without live accounts. See docs/development.md.
-- Run `make test-github`, `make test-cloud`, `make test-kube`, `make test-postgres` and
+- Run `make test-keyring` outside any existing session, then
+  `make test-github`, `make test-cloud`, `make test-kube`, `make test-postgres` and
   `make test-mcp` sequentially for the opt-in local suite. Use guest Docker
   for GitHub and the latter three. Run PostgreSQL under umask 022.
   Keep SDK state, tokens and CAs disposable. The separate `make smoke` target uses public example.com.
@@ -67,3 +69,7 @@ experience and keep upstream credentials on the host.
   Keep the client network disabled and mount only the test relay and client
   files. Never use the worker login in tests. Review every GraphQL document
   and its variables when changing gh versions. Keep live App checks opt-in.
+
+- Use temporary HOME and XDG directories in managed tests. Keep operator
+  state private. Provision only client material. Never use a personal bus,
+  desktop keyring, kubeconfig or provider login in a fixture.

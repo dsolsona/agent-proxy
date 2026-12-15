@@ -186,3 +186,30 @@ func TestMinimal(t *testing.T) {
 		reject(t, strings.Replace(doc, pair[0], pair[1], 1))
 	}
 }
+
+func TestV3Overrides(t *testing.T) {
+	doc := `version: 3
+http:
+  listen: 10.1.2.3:10000
+  peer: 10.1.2.4
+  mode: allowlist
+  allow: [example.org]
+  ports: [8443]
+postgres:
+  connections:
+    z: {host: db.example.org, user: reader, database: app, password: {env: Z}, port: 6432, ca: private.pem}
+    beta: {host: 10.2.3.4, user: reader, database: app, password: {env: B}, local_port: 15432}
+    alpha: {host: 10.2.3.5, user: reader, database: app, password: {env: A}}
+`
+	modes, e := ReadDaemon(strings.NewReader(doc))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if modes[0].Listen.String() != "10.1.2.3:10000" || modes[0].Peer.String() != "10.1.2.4" || modes[0].HTTP.Allows("example.org", 443) || !modes[0].HTTP.Allows("example.org", 8443) {
+		t.Fatal("lost explicit policy")
+	}
+	r := modes[1].Postgres.Resources
+	if r["beta"].Port != 15432 || r["alpha"].Port != 15433 || r["z"].Port != 15434 || r["z"].UpstreamPort != 6432 || r["z"].SystemRoots || r["z"].CA != "private.pem" || r["z"].Excluded != modes[0].Listen {
+		t.Fatal("allocation or upstream settings")
+	}
+}

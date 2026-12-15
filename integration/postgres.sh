@@ -3,6 +3,7 @@ set -euo pipefail
 d=$(mktemp -d)
 name=ap-pg-$$
 cleanup() {
+  if [[ -n ${managed:-} ]]; then managed_ap stop || true; fi
   if [[ -n ${pid:-} ]]; then kill "$pid" || true; wait "$pid" || true; fi
   if [[ -n ${cid:-} ]]; then docker rm -fv "$cid" >/dev/null || echo "fixture cleanup failed" >&2; fi
   rm -rf "$d"
@@ -81,3 +82,29 @@ bin/ap disconnect reporting
 kill "$pid";wait "$pid";unset pid
 deny query 'select 1'
 for file in control client-password upstream; do if grep -qFf "$d/$file" "$d/log"; then exit 1; fi; done
+
+# The operator receives no libpq variables or personal client configuration.
+managed_ap(){ env -i PATH="$PATH" HOME="$d" XDG_CONFIG_HOME="$d/managed" bin/ap "$@"; }
+# Role creation used command substitution. Match those bytes exactly in v3.
+tr -d '\n' <"$d/upstream" >"$d/exact"
+cat >"$d/v3" <<YAML
+version: 3
+postgres:
+  listen: $AP_CONTROL
+  connections:
+    staging:
+      host: ${addr%:*}
+      port: ${addr##*:}
+      database: app
+      user: reader
+      password: {file: $d/exact}
+      ca: $d/postgres.pem
+YAML
+managed_ap init -config "$d/v3"
+managed_ap start
+managed=yes
+managed_ap psql staging -Atc 'select current_user,ssl from pg_stat_ssl where pid=pg_backend_pid()' | grep -Fx 'reader|t'
+for i in {1..30}; do [[ -z $(managed_ap connections) ]] && break; sleep .1; done
+[[ -z $(managed_ap connections) ]]
+managed_ap stop
+unset managed

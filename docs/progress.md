@@ -612,3 +612,49 @@ invocations and preservation of a manually opened listener. Adapted stock
 client fixtures for provisioned settings. Compatibility still needs the
 sequential integration run. Next run make check and the release sequence
 in docs/development.md.
+
+## Final managed setup verification on codex/ap-ux
+
+Local milestones 0709f35 (isolated Secret Service), dcfc35f (v3 and
+effective settings), 27f3bb4 (managed lifecycle) and 901e61c (clients)
+follow the worker baseline fc75e5d. Final review tightened state ownership,
+credential checks, CLI help and fixture coverage. Updated the workflow,
+operator guide, agent skill and roadmap.
+
+Passed in order with synthetic identities in the Linux guest:
+
+- `make check` with Go 1.27.5, downloads disabled, race tests, vet,
+  formatting and eight valid examples.
+- `go test -race -count=1 -timeout 45s ./...`. Coverage includes
+  initialization rollback, stale socket and permission checks, signal
+  forwarding, concurrent PostgreSQL clients and a deterministic DNS dial
+  check with one lookup, a pinned IP and the configured TLS hostname.
+- `make test-keyring` with generated secrets, private bus and four tagged
+  test binaries. Confirmed PostgreSQL password and cloud token rotation
+  at their consumer functions, App JWT verification after RSA rotation,
+  real TLS PEM, per-request kube token replacement and startup MCP token
+  retention. A separate `DBUS_SESSION_BUS_ADDRESS=synthetic bash
+  integration/keyring.sh` exited nonzero as intended.
+- `make test-github` with Git 2.43.0 and gh 2.45.0, generated local leaf
+  and client password, network-disabled container and synthetic grants.
+- `make test-cloud` with stock gcloud and local fake APIs.
+- `make test-kube` with kind, stock kubectl, discovery, watch, logs,
+  exec, RBAC denial and pod listing, including fresh v3 managed mTLS.
+- `(umask 022 && make test-postgres)` with postgres:16 and stock psql.
+  Both legacy and fresh managed v3 returned reader|t. Verified temporary
+  listener cleanup and preservation of an existing manual listener.
+- `make test-mcp` with both SDK backends, listing, calls and denials.
+  Pydantic warned about the unresolved lifespan annotation. Both servers
+  started and stopped successfully.
+- `bin/ap --help`, offline effective display with a nonexistent bus,
+  `git diff --check` and `git diff --cached fc75e5d --check`.
+
+Removed guest fixture images and the empty kind network. No containers,
+volumes, images, managed processes or test keyrings remained. Installed
+guest packages and build caches may persist. No live provider, personal
+keyring, worker login, public smoke, host changes or publication.
+No remaining local test blockers. External DNS and system-root database
+compatibility, other Secret Service implementations and real provider
+grants remain unverified. Policy changes and certificate renewal require
+fresh setup. Next offline review command is
+`bin/ap config show --effective -config examples/minimal.yaml`.

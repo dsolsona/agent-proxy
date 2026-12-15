@@ -13,21 +13,14 @@ import (
 	"time"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/ringtest"
 	"agent-proxy/internal/secrets"
 )
 
 func TestDisposableKeyring(t *testing.T) {
 	home := os.Getenv("HOME")
-	if !strings.HasPrefix(home, "/tmp/ap-ring.") || !strings.HasPrefix(os.Getenv("DBUS_SESSION_BUS_ADDRESS"), "unix:path="+home+"/bus,") {
-		t.Fatal("private bus required")
-	}
-	store := func(account, value string) {
-		cmd := exec.CommandContext(t.Context(), "secret-tool", "store", "--label=fixture", "service", "fixture", "account", account)
-		cmd.Stdin = strings.NewReader(value)
-		if cmd.Run() != nil {
-			t.Fatal("store failed")
-		}
-	}
+	ringtest.Check(t)
+	store := func(name, value string) { ringtest.Store(t, name, value) }
 	src := config.SecretSource{Keyring: &struct{ Service, Account string }{"fixture", "db.password"}}
 	reject := func(ctx context.Context) {
 		if b, e := secrets.Resolve(ctx, src); b != nil || e == nil || strings.Contains(e.Error(), "fixture") || strings.Contains(e.Error(), "password") {

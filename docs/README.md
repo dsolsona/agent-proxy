@@ -5,8 +5,9 @@
 ## Run a gateway
 
 Run commands from the repository root. `make build` produces two programs.
-The operator runs `bin/agent-proxy`. The client uses `bin/ap` for gcloud, Git, gh
-and database control. Other clients connect with their usual tools.
+The operator can [manage one daemon](#manage-a-local-daemon-on-linux)
+with `bin/ap` or run `bin/agent-proxy` in the foreground. Clients can use
+[provisioned settings](#use-provisioned-clients) with `bin/ap`.
 
 Start by copying the closest [example](../examples/) into a private directory.
 For the HTTP example the complete sequence is
@@ -30,8 +31,8 @@ process working directory, even if the YAML lives elsewhere.
 
 | Field | Meaning |
 | --- | --- |
-| `version` | Use `2` for one or more sections. Version `1` accepts one. |
-| `worker` | Required label for audit logs. It provides no authentication. |
+| `version` | Use `3` for defaults, `2` for explicit settings or `1` for a single legacy section. |
+| `worker` | Audit label, required before v3. It provides no authentication. |
 | `listen` | Local IPv4 address and nonzero port. Choose a distinct endpoint for each section. |
 | `peer` | Exact source IPv4 address the listener accepts. Processes can share this address. |
 
@@ -83,7 +84,7 @@ file paths. It cannot detect symlinks or equal values behind different sources.
 
 ## Resolve host secrets
 
-In v2 use one source per secret. These are alternatives for a token field.
+In v2 and v3 use one source per secret. These are alternatives for a token field.
 Use the same mappings for other secret fields in the table below.
 
 ```yaml
@@ -99,7 +100,7 @@ token: {file: .local/token}
 | `cloud.key`, `github.key`, `kube.key` | At startup, paired with the public server certificate |
 | `cloud.password`, `github.client_token`, `mcp.token`, `postgres.control`, `postgres.password` | At startup. Rotate client copies and restart together. |
 | `cloud.token`, `kube.token` | On each authorized request |
-| `postgres.resources.*.secret` | After local authentication on each new session |
+| `postgres.resources.*.secret` or v3 `postgres.connections.*.password` | After local authentication on each new session |
 | `github.private_key` | During startup grant verification and each installation refresh |
 
 Use regular files for secrets, certificates and CA bundles. Pipes and devices
