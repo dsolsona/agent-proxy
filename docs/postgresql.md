@@ -9,7 +9,10 @@ a real database, run `make test-postgres` with Docker.
 For [version 2](README.md#migrate-two-v1-files), move `listen` and `peer` into
 `postgres`. Use sources for `control`, `password` and each resource's `secret`.
 For example, use `secret: {env: DB_PASSWORD}`. Upstream password files must
-contain the exact password including any intentional spaces. All assigned
+contain the exact password including any intentional spaces or final LF.
+The same applies to piped keyring output. The 64 KiB limit includes that LF.
+Control and data ports both enforce the configured peer address before
+accepting local credentials. All assigned
 ports must be unique even if `ap connect` has yet to open them.
 
 ## Prepare the gateway

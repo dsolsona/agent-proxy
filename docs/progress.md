@@ -394,11 +394,11 @@ are exercised together in this milestone.
 TestCombinedProcess built both CLIs and passed on the first run. One v2
 process denied HTTP, listed only the assigned MCP tool, denied the MCP token
 on PostgreSQL control, ran all three ap operations, stopped on SIGTERM with
-an active data connection and released every address. TestAllListeners
+a TCP connection to the data port and released every address. TestAllListeners
 used temporary certificates, an in-memory GitHub grant transport and a
 local TLS cluster backend. It exercised six simultaneous handlers, crossed
 CONNECT passwords, client certificate enforcement and cancellation with
-open tunnels and a WebSocket upgrade. Five race runs of gateway and
+pending CONNECT handshakes and a WebSocket upgrade. Five race runs of gateway and
 database passed. Added a direct regression for daemon-owned refresh shutdown.
 
 Two review tests exposed gaps. Encoded gcloud output needed decoding to
@@ -407,7 +407,7 @@ formatter offline with synthetic data and tested exact size limits with a
 fake executable. Public TLS and pinned client certificate paths could
 alias secrets across modes. The checker now rejects those references.
 It cannot detect symlinks or equal values at different sources. V2 PostgreSQL
-passwords preserve spaces and newlines. V1 password files retain trimming.
+file passwords preserve spaces and newlines. V1 password files retain trimming.
 
 Guest versions were Ubuntu 24.04.5 amd64, Go 1.27.5 (module 1.27.1),
 Make 4.3, GCC 13.3.0, Docker client/server 29.10.2, Git 2.43.0, gh 2.45.0,
@@ -442,7 +442,7 @@ may persist until teardown.
 
 No public smoke, live GitHub App, cloud identity, keyring or managed secret
 store was exercised. Synthetic grants and executables cannot establish
-live compatibility. No external blockers remain for local acceptance.
+live compatibility. These results describe the original implementation run.
 Next run `make check` after integration, then the sequence above before
 release. Live provider trials need separate authorization.
 
@@ -478,3 +478,56 @@ with separate v1 field types before common validation. These regressions,
 uncached race tests for config and cmd/agent-proxy, make check and
 git diff --check passed. Null and merge keys remain intentionally unsupported.
 Next exercise client disconnects, data-port peers and six-mode operation.
+
+## PR 3 self-review — isolation, lifecycle and final verification
+
+Reviewed the entire change from 4e3c362 through the five implementation
+commits and rechecked the review fixes. The first two fixes are 4c13fdb
+and 47af253. Restored the base worker prompt to keep VM task assignments
+out of the daemon change. Treat that old prompt as historical.
+
+New failing tests reproduced acceptance of unassigned PostgreSQL data peers,
+duplicate bearer headers and ambiguous Origin headers. Go handled OPTIONS *
+ahead of listener checks and inside the GitHub tunnel. Those requests now
+reach policy checks. These 200 responses did not demonstrate upstream access.
+A disconnected cloud client left its request running. A stalled TLS peer
+blocked cleanup of hijacked sockets. A failed GitHub grant left idle transport
+cleanup undone, and separate MCP gateways reused the same connection pool.
+The focused regressions now pass. The race detector also caught unsynchronized
+log inspection in the cloud test, which now reads a disposable log file.
+
+The original six-handler test assembled incomplete configurations directly.
+It now parses one valid v2 document and checks HTTP policy, authenticated
+CONNECT and TLS, a failed cloud lookup, GitHub denials and synthetic grants,
+Kubernetes mTLS and WebSocket teardown, PostgreSQL control and MCP initialize.
+The three-mode subprocess test now waits for a PostgreSQL password challenge
+before SIGTERM. This proves admission into authentication, not a SQL session.
+The subprocess binaries use ordinary builds. Repeated in-process race tests
+cover cancellation during bind, separate rollback failures, sibling shutdown,
+stalled TLS and immediate address reuse.
+
+Passed sequentially in the guest with isolated homes and offline Go modules
+
+- `go test -race -count=5 ./internal/gateway ./internal/database`
+- `make check` including vet and all seven examples
+- `go test -race -count=1 -timeout 45s ./...`
+- `make test-github` with Git 2.43.0 and gh 2.45.0 in offline Docker
+- `make test-cloud` with Google Cloud SDK 595.0.0 against local fakes
+- `make test-mcp` with the build command replaced by a verified local
+  image check. Recovered the previous fixture from guest BuildKit history
+  47cn43zh3xuvvxro2l1lad9df, checked SHA-256 for the manifest, config and
+  every layer, compared fixture.py with the checkout and used --pull=never.
+  SDK listing, calls and denials passed. No fresh pip build was attempted.
+- `git diff --check` and `git diff 4e3c362 --check`
+
+Between cloud and MCP, `docker image inspect kindest/node:v1.37.0` and
+`docker image inspect postgres:16` both returned No such image. Running
+the targets would pull from external registries. The original release runs
+predate these fixes. When those images are available locally, next run
+`make test-kube` and then `(umask 022 && make test-postgres)`. Local TLS,
+protocol and lifecycle tests do not establish stock client compatibility.
+
+Go 1.27.5, Docker 29.10.2, kind 0.33.0, kubectl 1.37.4 and psql 16.16.
+Removed the restored image. No containers, images, volumes or agent-proxy
+processes remained. Guest build caches may persist. No public smoke, live
+providers, real keyring, worker login or GitHub publication used in review.

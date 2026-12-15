@@ -25,6 +25,7 @@ type Manager struct {
 	mu                sync.Mutex
 	policy            *config.Postgres
 	listen            netip.AddrPort
+	peer              netip.Addr
 	control, password string
 	log               *slog.Logger
 	active            map[string]*binding
@@ -48,7 +49,7 @@ func read(ctx context.Context, source config.SecretSource) string {
 
 func Prepare(ctx context.Context, c config.Config, l *slog.Logger, failed func()) (*Manager, error) {
 	p := c.Postgres
-	m := &Manager{failed: failed, policy: p, listen: c.Listen, control: read(ctx, p.Control), password: read(ctx, p.Password), log: l, active: make(map[string]*binding)}
+	m := &Manager{failed: failed, policy: p, listen: c.Listen, peer: c.Peer, control: read(ctx, p.Control), password: read(ctx, p.Password), log: l, active: make(map[string]*binding)}
 	if !secrets.ValidBearer(m.control) || len(m.control) < 32 || len(m.password) < 32 || m.control == m.password {
 		return nil, errors.New("require distinct local secrets of at least 32 bytes")
 	}
@@ -82,7 +83,7 @@ func (m *Manager) Start() {
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed || r.Host != m.listen.String() || r.Method != "POST" || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+m.control)) != 1 {
+	if m.closed || r.Host != m.listen.String() || r.Method != "POST" || len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+m.control)) != 1 {
 		m.log.Warn("deny")
 		w.WriteHeader(403)
 		return
@@ -180,6 +181,12 @@ func (m *Manager) accept(name string, b *binding) {
 			}
 			m.mu.Unlock()
 			return
+		}
+		peer, err := netip.ParseAddrPort(conn.RemoteAddr().String())
+		if err != nil || peer.Addr() != m.peer {
+			conn.Close()
+			m.log.Warn("deny", "reason", "peer", "resource", name)
+			continue
 		}
 		m.mu.Lock()
 		if m.active[name] != b || len(b.sessions) >= 64 {

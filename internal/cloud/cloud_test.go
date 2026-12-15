@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"agent-proxy/internal/config"
 )
@@ -37,8 +38,19 @@ func TestCloud(t *testing.T) {
 	if err := os.WriteFile(c.Password.File, []byte(strings.Repeat("ab", 32)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
-	h, err := New(t.Context(), c, slog.New(slog.NewTextHandler(&logs, nil)))
+	logFile, err := os.CreateTemp(dir, "log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logFile.Close()
+	logs := func() string {
+		data, err := os.ReadFile(logFile.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	h, err := New(t.Context(), c, slog.New(slog.NewTextHandler(logFile, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,11 +58,21 @@ func TestCloud(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(g.cert.Leaf)
 	var seen sync.Map
+	entered, disconnected, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Proxy-Authorization") != "" || r.Header.Get("Authorization") != "Bearer synthetic" || r.Header.Get("Cookie") != "" || r.TLS.ServerName != r.Host {
 			t.Error("identity mismatch")
 		}
 		seen.Store(r.Host, true)
+		if r.URL.Path == "/cancel" {
+			close(entered)
+			select {
+			case <-r.Context().Done():
+				close(disconnected)
+			case <-release:
+			}
+			return
+		}
 		if r.URL.Path == "/conditional" && r.Header.Get("If-None-Match") == `"tag"` {
 			w.Header().Set("ETag", `"tag"`)
 			w.WriteHeader(304)
@@ -78,6 +100,7 @@ func TestCloud(t *testing.T) {
 	upstream.TLS = &tls.Config{Certificates: []tls.Certificate{g.cert}}
 	upstream.StartTLS()
 	defer upstream.Close()
+	defer close(release)
 	g.transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return new(net.Dialer).DialContext(ctx, "tcp", upstream.Listener.Addr().String())
 	}}
@@ -131,6 +154,33 @@ func TestCloud(t *testing.T) {
 			t.Fatal(path, res.StatusCode)
 		}
 	}
+	t.Run("client disconnect", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, "GET", base+"/cancel", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if resp, err := client("").Do(req); err == nil {
+				resp.Body.Close()
+			}
+		}()
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("request did not arrive")
+		}
+		cancel()
+		<-done
+		select {
+		case <-disconnected:
+		case <-time.After(time.Second):
+			t.Error("client disconnected but upstream still active")
+		}
+	})
 	if os.Getenv("AP_GCLOUD_TEST") != "" {
 		seen.Clear()
 		for _, args := range []string{"compute instances list", "storage buckets list", "services vpc-peerings list --network=test"} {
@@ -138,7 +188,7 @@ func TestCloud(t *testing.T) {
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "AP_CONFIG=" + dir + "/sdk", "AP_CA=" + c.Cert, "AP_CLOUD_PASSWORD=" + c.Password.File, "AP_PROXY=" + proxy.URL}
 			out, err := cmd.CombinedOutput()
 			if err != nil || !bytes.Contains(out, []byte("fixture")) {
-				t.Fatalf("%s: %v %s %s", args, err, out, logs.String())
+				t.Fatalf("%s: %v %s %s", args, err, out, logs())
 			}
 		}
 		for _, name := range services {
@@ -148,7 +198,7 @@ func TestCloud(t *testing.T) {
 		}
 	}
 	for _, secret := range []string{g.authorization, strings.Repeat("ab", 32), "synthetic", "caller", "secret", "/stream"} {
-		if strings.Contains(logs.String(), secret) {
+		if strings.Contains(logs(), secret) {
 			t.Fatal("log leak")
 		}
 	}

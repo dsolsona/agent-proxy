@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"time"
 
 	"agent-proxy/internal/config"
 )
@@ -21,10 +20,9 @@ type definition map[string]jsontext.Value
 const version = "2025-06-18"
 
 var unavailable = errors.New("MCP server unavailable")
-var client = http.Client{Transport: &http.Transport{IdleConnTimeout: time.Minute}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // Rebuild each request. Never relay client headers, RPC envelopes or server errors.
-func rpc(ctx context.Context, s config.Server, method string, params any) (jsontext.Value, error) {
+func (g *gateway) rpc(ctx context.Context, s config.Server, method string, params any) (jsontext.Value, error) {
 	msg := object{"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
 	if method == "notifications/initialized" {
 		delete(msg, "id")
@@ -40,7 +38,7 @@ func rpc(ctx context.Context, s config.Server, method string, params any) (jsont
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("MCP-Protocol-Version", version)
-	resp, err := client.Do(req)
+	resp, err := g.client.Do(req)
 	if err != nil {
 		return nil, unavailable
 	}
@@ -66,22 +64,22 @@ func rpc(ctx context.Context, s config.Server, method string, params any) (jsont
 	return reply.Result, nil
 }
 
-func catalog(ctx context.Context, name string, s config.Server) (map[string]definition, error) {
-	init, err := rpc(ctx, s, "initialize", object{"protocolVersion": version, "capabilities": object{}, "clientInfo": object{"name": "agent-proxy", "version": "1"}})
+func (g *gateway) catalog(ctx context.Context, name string, s config.Server) (map[string]definition, error) {
+	init, err := g.rpc(ctx, s, "initialize", object{"protocolVersion": version, "capabilities": object{}, "clientInfo": object{"name": "agent-proxy", "version": "1"}})
 	var hello struct {
 		Version string `json:"protocolVersion"`
 	}
 	if err != nil || json.Unmarshal(init, &hello) != nil || hello.Version != version {
 		return nil, unavailable
 	}
-	if _, err = rpc(ctx, s, "notifications/initialized", object{}); err != nil {
+	if _, err = g.rpc(ctx, s, "notifications/initialized", object{}); err != nil {
 		return nil, err
 	}
 	tools := map[string]definition{}
 	params := object{}
 	seen := map[string]bool{}
 	for range 32 {
-		data, err := rpc(ctx, s, "tools/list", params)
+		data, err := g.rpc(ctx, s, "tools/list", params)
 		var page struct {
 			Tools []definition `json:"tools"`
 			Next  string       `json:"nextCursor"`

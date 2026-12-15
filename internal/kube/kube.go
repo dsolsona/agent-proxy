@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-
 	"strings"
 	"time"
 
@@ -65,7 +64,7 @@ func New(c config.Config, l *slog.Logger) (http.Handler, error) {
 	return gateway{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrade := r.Header.Get("Upgrade")
 		websocket := strings.EqualFold(upgrade, "websocket") && r.Header.Get("Sec-WebSocket-Protocol") == "v5.channel.k8s.io"
-		if r.Host != c.Listen.String() || r.URL.IsAbs() || r.Method == "CONNECT" || r.Header.Get("Origin") != "" || upgrade != "" && !websocket {
+		if r.Host != c.Listen.String() || r.URL.IsAbs() || r.Method == "CONNECT" || len(r.Header.Values("Origin")) != 0 || upgrade != "" && !websocket {
 			l.Warn("deny")
 			w.WriteHeader(403)
 			return

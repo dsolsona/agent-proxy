@@ -38,6 +38,14 @@ func TestIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Host = c.Listen.String()
+	req.Header["Origin"] = []string{"", "untrusted"}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 403 {
+		t.Errorf("ambiguous origin: %d", w.Code)
+	}
 	var out strings.Builder
 	if Write(&out, c) != nil || strings.Contains(out.String(), d) {
 		t.Fatal("host state exposed")

@@ -120,3 +120,48 @@ func TestPaginationAndCalls(t *testing.T) {
 		t.Fatal("leak")
 	}
 }
+
+// Two independently constructed handlers must not share a backend connection.
+func TestTransportOwnership(t *testing.T) {
+	peers := make(chan string, 2)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg struct {
+			Method string `json:"method"`
+		}
+		if json.UnmarshalRead(r.Body, &msg) != nil {
+			t.Error("bad backend request")
+			return
+		}
+		switch msg.Method {
+		case "initialize":
+			peers <- r.RemoteAddr
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}`)
+		case "notifications/initialized":
+			w.WriteHeader(202)
+		case "tools/list":
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}`)
+		}
+	}))
+	defer s.Close()
+	token := strings.Repeat("m", 32)
+	t.Setenv("MCP_TEST", token)
+	cfg := config.Config{Listen: netip.MustParseAddrPort("127.0.0.1:3133"), MCP: &config.MCP{Token: config.SecretSource{Env: "MCP_TEST"}, Servers: map[string]config.Server{"local": {Address: netip.MustParseAddrPort(s.Listener.Addr().String()), Tools: []string{"lookup"}}}}}
+	for range 2 {
+		h, err := New(t.Context(), cfg, slog.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer h.(interface{ Close() }).Close()
+		req := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		req.Host = cfg.Listen.String()
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"tools"`) {
+			t.Fatal("list failed")
+		}
+	}
+	if <-peers == <-peers {
+		t.Fatal("MCP gateways shared a backend connection")
+	}
+}

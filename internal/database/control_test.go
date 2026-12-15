@@ -23,7 +23,7 @@ func TestLifecycle(t *testing.T) {
 	port := uint16(ln.Addr().(*net.TCPAddr).Port)
 	ln.Close()
 	p := &config.Postgres{Control: config.SecretSource{File: d + "/control"}, Password: config.SecretSource{File: d + "/password"}, First: 17000, Last: 17050, Idle: 150 * time.Millisecond, Resources: map[string]config.Resource{"one": {Port: 17000}, "two": {Port: 17001}, "fixed": {Port: port, Always: true}}}
-	c := config.Config{Listen: netip.MustParseAddrPort("127.0.0.1:3132"), Postgres: p}
+	c := config.Config{Peer: netip.MustParseAddr("127.0.0.1"), Listen: netip.MustParseAddrPort("127.0.0.1:3132"), Postgres: p}
 	for _, file := range []string{p.Control.File, p.Password.File} {
 		if err := os.WriteFile(file, []byte(strings.Repeat(file, 3)), 0600); err != nil {
 			t.Fatal(err)

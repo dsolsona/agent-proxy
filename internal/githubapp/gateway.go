@@ -69,16 +69,17 @@ func newGateway(ctx context.Context, c config.Config, l *slog.Logger, tr http.Ro
 		return nil, errors.New("invalid github.client_token")
 	}
 	s := &tokens{lifetime: ctx, cfg: cfg, tr: tr, now: now}
+	g := &gateway{intercept.Authorization(pass), cert, s, l}
 	if _, err = s.Token(ctx); err != nil {
-		s.wg.Wait()
+		g.Close()
 		return nil, err
 	}
-	return &gateway{intercept.Authorization(pass), cert, s, l}, nil
+	return g, nil
 }
 
 func (g *gateway) Close() {
 	g.source.wg.Wait()
-	if t, ok := g.source.tr.(*http.Transport); ok {
+	if t, ok := g.source.tr.(interface{ CloseIdleConnections() }); ok {
 		t.CloseIdleConnections()
 	}
 }
@@ -107,7 +108,8 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// One HTTP/1.1 exchange. net/http handles Continue, streaming and client disconnects.
 	single := &oneConn{Conn: conn, reader: reader, done: make(chan struct{})}
-	srv := http.Server{BaseContext: func(net.Listener) context.Context { return r.Context() }, ReadHeaderTimeout: 15 * time.Second, ReadTimeout: time.Hour, WriteTimeout: time.Hour, MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
+	srv := http.Server{DisableGeneralOptionsHandler: true,
+		BaseContext: func(net.Listener) context.Context { return r.Context() }, ReadHeaderTimeout: 15 * time.Second, ReadTimeout: time.Hour, WriteTimeout: time.Hour, MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Connection", "close")
 			ctx, cancel := context.WithTimeout(r.Context(), time.Hour)

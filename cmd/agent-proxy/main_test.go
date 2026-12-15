@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgproto3"
 )
 
 func TestCombinedOffline(t *testing.T) {
@@ -208,11 +210,37 @@ postgres:
 	ap("", "disconnect", "staging")
 	ap("", "connections")
 	ap(port, "connect", "staging")
-	conn, err := net.DialTimeout("tcp4", "127.0.0.1:"+port, time.Second)
+	// A TCP handshake alone can sit in the accept queue. Wait for a real
+	// password challenge to prove that shutdown interrupts a running session.
+	start := func(ip string) (net.Conn, error) {
+		t.Helper()
+		dial := net.Dialer{Timeout: time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(ip)}}
+		c, err := dial.DialContext(ctx, "tcp4", "127.0.0.1:"+port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		c.SetDeadline(time.Now().Add(2 * time.Second))
+		f := pgproto3.NewFrontend(c, c)
+		f.Send(&pgproto3.StartupMessage{ProtocolVersion: pgproto3.ProtocolVersion30, Parameters: map[string]string{"user": "reader", "database": "app"}})
+		if err := f.Flush(); err != nil {
+			return c, err
+		}
+		msg, err := f.Receive()
+		if err == nil {
+			if _, ok := msg.(*pgproto3.AuthenticationCleartextPassword); !ok {
+				t.Fatalf("unexpected startup response %T", msg)
+			}
+		}
+		return c, err
+	}
+	if _, err := start("127.0.0.2"); err == nil || os.IsTimeout(err) {
+		t.Error("unassigned peer reached data authentication")
+	}
+	conn, err := start("127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}

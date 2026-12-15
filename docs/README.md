@@ -73,8 +73,9 @@ Keep client endpoints unchanged. Never copy the combined file to a client.
 Omit unused sections entirely. Null values, merge keys, mixed schemas,
 fractional numbers and duplicate fields fail validation. V2 also rejects
 aliases and requires string values for `file` and `env`. V1 still accepts
-aliases and empty unused token or database password alternatives. Reserve all assigned PostgreSQL ports,
-including idle ones. No configured backend may point to a daemon endpoint.
+simple scalar aliases and empty unused token or database password alternatives.
+Reserve all assigned PostgreSQL ports, including idle ones. No configured
+backend may point to a daemon endpoint.
 Client secrets must use distinct sources from each other and from host keys
 and credentials. Keep public listener certificates and client pins separate
 from all secret files. The checker compares references, including cleaned absolute
@@ -117,20 +118,26 @@ Check [the environment list](../internal/secrets/provider.go) when migrating.
 Keep daemon secret variables separate from those settings. This filtering
 does not sandbox helpers running under the daemon account. Helpers have ten
 seconds. Secrets must be nonempty and at most 65,536 bytes. The daemon
-caches GitHub installation tokens only. No inline values, interpolation or
+retains startup credentials and caches GitHub installation tokens. It reads
+other upstream secrets at the times shown above. No inline values, interpolation or
 fallback source is supported. Cloud alone can replace `token` with an
 absolute `refresh` executable as described in the [gcloud guide](gcloud.md).
 
 ## Startup and shutdown
 
-Wait for one JSON `ready` event on stderr. A required credential, certificate,
-grant or bind failure prevents every listener from serving. A later lookup
-failure rejects the affected request or session. A listener failure stops the
-group with a nonzero exit. SIGINT and SIGTERM stop new work, cancel lookups,
+Wait for one JSON `ready` event on stderr. The daemon prepares startup
+credentials, TLS listeners, the Kubernetes CA and the GitHub grant before
+binding. A failure here or while reserving required ports stops startup.
+Readiness does not check lazy tokens, PostgreSQL upstream passwords or
+database CAs. A later lookup failure rejects the affected request or session.
+A listener failure stops the group with a nonzero exit.
+SIGINT and SIGTERM stop new work, cancel lookups,
 close tunnels, upgrades and database sessions, and allow up to five seconds
-for HTTP shutdown before forcing remaining connections closed. Restart
-the foreground process to apply edits. Use separate daemons for unrelated
-clients or policies.
+for graceful HTTP shutdown before forcing remaining connections closed.
+This is a shared HTTP grace period. Total exit time can include cleanup
+and outstanding filesystem I/O. Use local regular files and helpers
+that exit with their parent process. Restart the foreground process to
+apply edits. Use separate daemons for unrelated clients or policies.
 
 ## Decide where to run it
 

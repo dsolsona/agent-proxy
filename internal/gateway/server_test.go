@@ -55,16 +55,20 @@ func TestStartupRollback(t *testing.T) {
 	c[1].Postgres = &config.Postgres{Control: config.SecretSource{Env: "CTL"}, Password: config.SecretSource{Env: "PASS"}, Resources: map[string]config.Resource{"db": {Always: true, Port: c[3].Listen.Port()}}}
 	for _, busy := range []bool{true, false} {
 		var logs bytes.Buffer
+		var occupied net.Listener
 		if busy {
 			l, err := net.Listen("tcp4", c[2].Listen.String())
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer l.Close()
+			occupied = l
 		} else {
 			c[2].MCP = &config.MCP{Token: config.SecretSource{File: t.TempDir() + "/missing"}}
 		}
 		listen := func(network, addr string) (net.Listener, error) {
+			if !busy {
+				t.Fatal("bound before all constructors succeeded")
+			}
 			if addr == c[2].Listen.String() {
 				// Queue a real request while the final bind is still pending.
 				conn, err := net.DialTimeout("tcp4", c[0].Listen.String(), time.Second)
@@ -83,18 +87,43 @@ func TestStartupRollback(t *testing.T) {
 		if err := run(t.Context(), c[:3], slog.New(slog.NewTextHandler(&logs, nil)), listen, nil); err == nil || strings.Contains(logs.String(), "ready") || strings.Contains(logs.String(), "allow") {
 			t.Fatal(err, logs.String())
 		}
-		for _, i := range []int{0, 1, 3} {
+		if occupied != nil {
+			occupied.Close()
+		}
+		for _, i := range []int{0, 1, 2, 3} {
 			rebind(t, c[i].Listen)
 		}
 	}
 }
 
+func TestCancelDuringBind(t *testing.T) {
+	modes := reserve(t, 2)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var logs bytes.Buffer
+	listen := func(network, addr string) (net.Listener, error) {
+		if addr != modes[0].Listen.String() {
+			t.Fatal("continued binding after cancellation")
+		}
+		l, err := net.Listen(network, addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		return l, nil
+	}
+	if err := run(ctx, modes, slog.New(slog.NewTextHandler(&logs, nil)), listen, nil); err != nil || strings.Contains(logs.String(), "ready") {
+		t.Fatal(err, logs.String())
+	}
+	rebind(t, modes[0].Listen)
+}
+
 func TestShutdown(t *testing.T) {
 	for _, fail := range []bool{true, false} {
-		modes := reserve(t, 1)
+		modes := reserve(t, 2)
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
-		bound := make(chan net.Listener, 1)
+		bound := make(chan net.Listener, 2)
 		listen := func(network, addr string) (net.Listener, error) {
 			l, e := net.Listen(network, addr)
 			bound <- l
@@ -103,6 +132,7 @@ func TestShutdown(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- run(ctx, modes, slog.Default(), listen, nil) }()
 		l := <-bound
+		<-bound
 		if fail {
 			l.Close()
 		} else {
@@ -113,6 +143,7 @@ func TestShutdown(t *testing.T) {
 		}
 		cancel()
 		rebind(t, modes[0].Listen)
+		rebind(t, modes[1].Listen)
 		if err := Run(ctx, modes, slog.Default()); err != nil {
 			t.Fatal(err)
 		}
@@ -226,21 +257,77 @@ func TestAllListeners(t *testing.T) {
 	if err := os.WriteFile(dir+"/ca", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cluster.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	modes := reserve(t, 6)
-	for i := 1; i < len(modes); i++ {
-		modes[i].HTTP = config.Policy{}
-	}
-	file := func(name string) config.SecretSource { return config.SecretSource{File: dir + "/" + name} }
-	env := func(key, value string) config.SecretSource {
-		t.Setenv(key, value)
-		return config.SecretSource{Env: key}
-	}
+	ports := reserve(t, 7)
+	t.Chdir(dir)
 	cloudPass, githubPass := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
-	modes[1].Cloud = &config.Cloud{Cert: dir + "/cloud.pem", Key: file("cloud.key"), Password: env("LOCAL_CLOUD", cloudPass), Token: file("missing")}
-	modes[2].Kube = &config.Kube{Cert: dir + "/kube.pem", Key: file("kube.key"), Client: dir + "/client.pem", CA: dir + "/ca", Token: env("LOCAL_KUBE", "upstream"), Server: netip.MustParseAddrPort(cluster.Listener.Addr().String())}
-	modes[3].Postgres = &config.Postgres{Control: env("CTL", strings.Repeat("c", 32)), Password: env("LOCAL_PASS", strings.Repeat("p", 32))}
-	modes[4].MCP = &config.MCP{Token: env("LOCAL_MCP", strings.Repeat("m", 32))}
-	modes[5].GitHub = &config.GitHub{Cert: dir + "/github.pem", Key: file("github.key"), ClientToken: env("LOCAL_GITHUB", githubPass), PrivateKey: file("app"), AppID: 1, InstallationID: 2, Repositories: []string{"demo/project"}, Permissions: map[string]string{"contents": "read"}}
+	control, token := strings.Repeat("c", 32), strings.Repeat("m", 32)
+	t.Setenv("LOCAL_CLOUD", cloudPass)
+	t.Setenv("LOCAL_GITHUB", githubPass)
+	t.Setenv("LOCAL_KUBE", "upstream")
+	t.Setenv("CTL", control)
+	t.Setenv("LOCAL_PASS", strings.Repeat("p", 32))
+	t.Setenv("LOCAL_MCP", token)
+	yaml := fmt.Sprintf(`version: 2
+worker: test
+http:
+  listen: %s
+  peer: 127.0.0.1
+  mode: allowlist
+  ports: [443]
+  allow: [example.invalid]
+cloud:
+  listen: %s
+  peer: 127.0.0.1
+  cert: cloud.pem
+  key: {file: cloud.key}
+  password: {env: LOCAL_CLOUD}
+  token: {file: missing}
+kube:
+  listen: %s
+  peer: 127.0.0.1
+  cert: kube.pem
+  key: {file: kube.key}
+  client: client.pem
+  context: test
+  server: %s
+  ca: ca
+  token: {env: LOCAL_KUBE}
+postgres:
+  listen: %s
+  peer: 127.0.0.1
+  control: {env: CTL}
+  password: {env: LOCAL_PASS}
+  resources:
+    db:
+      server: 127.0.0.1:5432
+      ca: ca
+      database: app
+      role: reader
+      secret: {file: db.password}
+      always: true
+      port: %d
+mcp:
+  listen: %s
+  peer: 127.0.0.1
+  token: {env: LOCAL_MCP}
+  servers:
+    docs: {address: 127.0.0.1:8101, tools: [lookup]}
+github:
+  listen: %s
+  peer: 127.0.0.1
+  cert: github.pem
+  key: {file: github.key}
+  client_token: {env: LOCAL_GITHUB}
+  app_id: 1
+  installation_id: 2
+  private_key: {file: app}
+  repositories: [demo/project]
+  permissions: {contents: read}
+`, ports[0].Listen, ports[1].Listen, ports[2].Listen, cluster.Listener.Addr(), ports[3].Listen, ports[6].Listen.Port(), ports[4].Listen, ports[5].Listen)
+	modes, err := config.ReadDaemon(strings.NewReader(yaml))
+	if err != nil {
+		t.Fatal(err)
+	}
 	ready := make(readyLog)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -253,7 +340,7 @@ func TestAllListeners(t *testing.T) {
 	case err := <-done:
 		t.Fatal("startup", err)
 	}
-	request := func(i int, host, password string, want int) {
+	request := func(i int, host, password string, want int) net.Conn {
 		t.Helper()
 		c, err := net.DialTimeout("tcp4", modes[i].Listen.String(), time.Second)
 		if err != nil {
@@ -269,6 +356,7 @@ func TestAllListeners(t *testing.T) {
 		if want != 200 {
 			c.Close()
 		}
+		return c
 	}
 	request(0, "github.com:443", githubPass, 403)
 	request(1, "compute.googleapis.com:443", githubPass, 407)
@@ -279,6 +367,81 @@ func TestAllListeners(t *testing.T) {
 	request(4, "github.com:443", githubPass, 403)
 	request(1, "compute.googleapis.com:443", cloudPass, 200)
 	request(5, "github.com:443", githubPass, 200)
+	for _, tc := range []struct {
+		i                      int
+		name, host, pass, line string
+		want                   int
+	}{
+		{1, "cloud", "compute.googleapis.com", cloudPass, "GET /", 502},
+		{5, "github", "github.com", githubPass, "GET /", 403},
+		{5, "github", "github.com", githubPass, "OPTIONS *", 403},
+	} {
+		raw := request(tc.i, tc.host+":443", tc.pass, 200)
+		pool := x509.NewCertPool()
+		cert, err := os.ReadFile(tc.name + ".pem")
+		if err != nil || !pool.AppendCertsFromPEM(cert) {
+			t.Fatal("certificate")
+		}
+		conn := tls.Client(raw, &tls.Config{RootCAs: pool, ServerName: tc.host})
+		if _, err = fmt.Fprintf(conn, "%s HTTP/1.1\r\nHost: %s\r\n\r\n", tc.line, tc.host); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil || resp.StatusCode != tc.want {
+			t.Fatalf("%s: %v %v", tc.name, resp, err)
+		}
+		resp.Body.Close()
+		conn.Close()
+	}
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
+	for _, tc := range []struct {
+		i                            int
+		path, valid, wrong, contains string
+	}{
+		{3, "/connections", control, token, ports[6].Listen.String()},
+		{4, "/mcp", token, control, "protocolVersion"},
+	} {
+		for _, which := range []string{"valid", "swapped", "duplicate", "origin"} {
+			req, err := http.NewRequest("POST", "http://"+modes[tc.i].Listen.String()+tc.path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+tc.valid)
+			want := 403
+			switch which {
+			case "valid":
+				want = 200
+			case "swapped":
+				req.Header.Set("Authorization", "Bearer "+tc.wrong)
+			case "duplicate":
+				req.Header.Add("Authorization", "Bearer "+tc.wrong)
+			case "origin":
+				req.Header["Origin"] = []string{"", "untrusted"}
+			}
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			if err != nil || res.StatusCode != want || want == 200 && !strings.Contains(string(body), tc.contains) {
+				t.Errorf("%s %s: %d %v", tc.path, which, res.StatusCode, err)
+			}
+		}
+	}
+	for _, i := range []int{1, 5} {
+		c, err := net.DialTimeout("tcp4", modes[i].Listen.String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetDeadline(time.Now().Add(time.Second))
+		io.WriteString(c, "OPTIONS * HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n")
+		res, err := http.ReadResponse(bufio.NewReader(c), nil)
+		c.Close()
+		if err != nil || res.StatusCode != 407 {
+			t.Errorf("OPTIONS listener %d: %v %v", i, res, err)
+		}
+	}
 	roots := x509.NewCertPool()
 	data, err := os.ReadFile(dir + "/kube.pem")
 	if err != nil || !roots.AppendCertsFromPEM(data) {
@@ -322,7 +485,40 @@ func TestAllListeners(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("upstream still open")
 	}
-	for _, c := range modes {
+	for _, c := range ports {
 		rebind(t, c.Listen)
+	}
+}
+
+// A peer that stops reading after an upgrade must not hold up other listeners.
+func TestShutdownStalledTLS(t *testing.T) {
+	cert := httptest.NewTLSServer(nil)
+	defer cert.Close()
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	server := tls.Server(a, cert.TLS)
+	roots := x509.NewCertPool()
+	roots.AddCert(cert.Certificate())
+	client := tls.Client(b, &tls.Config{RootCAs: roots, ServerName: "127.0.0.1"})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- server.HandshakeContext(ctx) }()
+	if err := client.HandshakeContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	c := connections{hijacked: map[net.Conn]bool{server: true}}
+	done := make(chan struct{})
+	go func() { c.stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		b.Close()
+		<-done
+		t.Fatal("shutdown blocked on TLS close notification")
 	}
 }

@@ -305,3 +305,21 @@ func TestAuditAndTimeout(t *testing.T) {
 		}
 	}
 }
+
+type grantRefusal struct{ closed bool }
+
+func (*grantRefusal) RoundTrip(*http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	w.WriteHeader(403)
+	return w.Result(), nil
+}
+func (tr *grantRefusal) CloseIdleConnections() { tr.closed = true }
+
+func TestGrantFailureCleanup(t *testing.T) {
+	cfg, _ := fixture(t)
+	certificate(t, &cfg)
+	tr := new(grantRefusal)
+	if _, err := New(t.Context(), config.Config{GitHub: &cfg}, slog.Default(), tr); err == nil || !tr.closed {
+		t.Fatal("failed startup retained grant transport")
+	}
+}

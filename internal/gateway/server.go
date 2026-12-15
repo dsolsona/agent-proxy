@@ -3,6 +3,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"log"
@@ -45,12 +46,13 @@ func (c *connections) state(conn net.Conn, state http.ConnState) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.stopping {
-		conn.Close()
+		c.mu.Unlock()
+		abort(conn)
 		return
 	}
 	c.hijacked[conn] = true
+	c.mu.Unlock()
 }
 
 func (c *connections) guard(h http.Handler, peer netip.Addr, l *slog.Logger) http.Handler {
@@ -82,22 +84,34 @@ func (c *connections) guard(h http.Handler, peer netip.Addr, l *slog.Logger) htt
 
 func (c *connections) stop() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.stopping = true
-	for conn := range c.hijacked {
-		conn.Close()
+	pending := c.hijacked
+	c.hijacked = nil
+	c.mu.Unlock()
+	for conn := range pending {
+		abort(conn)
 	}
+}
+
+// Hijacked connections have no graceful HTTP shutdown. Avoid waiting for
+// a stalled Kubernetes peer to read a TLS close notification.
+func abort(conn net.Conn) {
+	if secure, ok := conn.(*tls.Conn); ok {
+		conn = secure.NetConn()
+	}
+	conn.Close()
 }
 
 func prepare(ctx context.Context, c config.Config, l *slog.Logger, failed func(), tr http.RoundTripper) (endpoint, error) {
 	s := &http.Server{
-		Addr:              c.Listen.String(),
-		BaseContext:       func(net.Listener) context.Context { return ctx },
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       2 * time.Minute,
-		IdleTimeout:       time.Minute,
-		MaxHeaderBytes:    64 << 10,
-		ErrorLog:          log.New(io.Discard, "", 0),
+		DisableGeneralOptionsHandler: true,
+		Addr:                         c.Listen.String(),
+		BaseContext:                  func(net.Listener) context.Context { return ctx },
+		ReadHeaderTimeout:            10 * time.Second,
+		ReadTimeout:                  2 * time.Minute,
+		IdleTimeout:                  time.Minute,
+		MaxHeaderBytes:               64 << 10,
+		ErrorLog:                     log.New(io.Discard, "", 0),
 	}
 	e := endpoint{server: s}
 	var err error

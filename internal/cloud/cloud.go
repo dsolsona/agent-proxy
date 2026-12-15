@@ -74,16 +74,31 @@ func (g *gateway) tunnel(w http.ResponseWriter, r *http.Request, name string) {
 	defer conn.Close()
 	// One origin-form request per tunnel. Bound header parsing separately from streaming.
 	limit := &io.LimitedReader{R: conn, N: 64 << 10}
-	req, err := http.ReadRequest(bufio.NewReader(limit))
+	reader := bufio.NewReader(limit)
+	req, err := http.ReadRequest(reader)
 	if err != nil {
 		return
 	}
-	limit.N = 1 << 60
+	limit.N = 1
 	conn.SetDeadline(time.Now().Add(time.Hour))
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 	defer cancel()
+	// Hijacking detaches net/http's client disconnect watcher. No more
+	// bytes are expected for the single bodyless request on this tunnel.
+	if req.Body == http.NoBody {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = reader.ReadByte()
+			cancel()
+		}()
+		defer func() {
+			conn.SetReadDeadline(time.Now())
+			<-done
+		}()
+	}
 	status := g.forward(ctx, conn, req, name)
-	if status != 0 {
+	if status != 0 && ctx.Err() == nil {
 		g.log.Warn("deny", "status", status)
 		io.WriteString(conn, "HTTP/1.1 "+statusText(status)+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 	}
