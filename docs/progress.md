@@ -158,3 +158,15 @@ second push after renewal against both remote SHAs. go test -race
 Continue, cancellation, read-only policy, path denial and 401 without replay.
 CGI buffers chunked input only on the fixture side. Next add the gh matrix
 to make test-github. No public upstream contacted.
+
+## GitHub F — repository API and gh
+
+API route tests first failed without apiRoute. make test-github passed with
+gh 2.45.0 for REST metadata, two pages of issues, a denied issue, issue and
+PR list/view and explicit PR creation. Verified head, base, node, title and
+body. Denied unlisted repositories and user API before forwarding. The
+gateway removes parent selection from the reviewed RepositoryInfo lookup.
+go test -race ./internal/githubapp, make check and git diff --check passed,
+including changed documents, duplicate fields, foreign nodes, pagination,
+redirects, 304 and throttling. No live App or GitHub validation. Next run
+go test -race ./internal/secrets for platform and cloud providers.

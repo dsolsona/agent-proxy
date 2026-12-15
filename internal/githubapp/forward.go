@@ -38,6 +38,8 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 	if validRequest(r, host) {
 		if host == "github.com" {
 			op = gitRoute(g.source.cfg, r)
+		} else {
+			op = g.source.apiRoute(r)
 		}
 	}
 	if op.kind == "" {
@@ -93,6 +95,11 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 		w.Header().Set("Content-Type", "text/plain")
 		http.Error(w, "GitHub rejected request", status)
 		return
+	}
+	if host == "api.github.com" {
+		if links := safeLinks(r, resp.Header.Get("Link")); links != "" {
+			w.Header().Set("Link", links)
+		}
 	}
 	decision, reason = "allow", "ok"
 	w.WriteHeader(status)

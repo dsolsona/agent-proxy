@@ -3,6 +3,7 @@ package githubapp
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -97,9 +99,10 @@ func TestClients(t *testing.T) {
 	first := bare("commit-tree", tree, "-m", "seed")
 	bare("update-ref", "refs/heads/main", first)
 	backend := &cgi.Handler{Path: git("", "--exec-path") + "/git-http-backend", Dir: dir, Env: []string{"GIT_PROJECT_ROOT=" + dir, "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=fixture", "HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1"}}
+	var created atomic.Bool
 	f := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "github.com" {
-			http.NotFound(w, r)
+			fakeAPI(t, w, r, &created)
 			return
 		}
 		// CGI requires a known length. Only the fixture buffers chunked pushes.
@@ -144,5 +147,68 @@ func TestClients(t *testing.T) {
 	}
 	if local("ap git remote get-url origin") != "https://github.com/demo/project.git" {
 		t.Fatal("remote changed")
+	}
+	for _, cmd := range []string{"api repos/demo/project", "issue list -R demo/project", "issue view 1 -R demo/project", "pr list -R demo/project", "pr view 1 -R demo/project"} {
+		if !strings.Contains(run(true, "ap gh "+cmd), "fixture") {
+			t.Fatal(cmd)
+		}
+	}
+	if !strings.Contains(run(true, "ap gh api --paginate 'repos/demo/project/issues?per_page=1'"), "second-page") {
+		t.Fatal("pagination")
+	}
+	if !strings.Contains(run(true, "ap gh pr create -R demo/project --head topic --base main --title Example --body test"), "https://github.com/demo/project/pull/1") || !created.Load() {
+		t.Fatal("PR creation")
+	}
+	run(false, "ap gh api repos/demo/project/issues/2")
+	n := f.calls.Load()
+	run(false, "ap gh api repos/demo/private")
+	run(false, "ap gh issue list -R demo/private")
+	run(false, "ap gh api user")
+	if f.calls.Load() != n {
+		t.Error("denied operation reached server")
+	}
+}
+
+func fakeAPI(t *testing.T, w http.ResponseWriter, r *http.Request, created *atomic.Bool) {
+	w.Header().Set("Content-Type", "application/json")
+	switch r.URL.Path {
+	case "/repos/demo/project":
+		io.WriteString(w, `{"description":"fixture"}`)
+	case "/repos/demo/project/issues/2":
+		w.WriteHeader(403)
+	case "/repos/demo/project/issues":
+		if r.URL.Query().Get("page") == "2" {
+			io.WriteString(w, `[{"title":"second-page"}]`)
+			return
+		}
+		w.Header().Set("Link", `<https://api.github.com/repos/demo/project/issues?per_page=1&page=2>; rel="next"`)
+		io.WriteString(w, `[{"title":"fixture"}]`)
+	case "/graphql":
+		var doc struct {
+			Query     string          `json:"query"`
+			Variables createVariables `json:"variables"`
+		}
+		if json.UnmarshalRead(r.Body, &doc) != nil || strings.Contains(doc.Query, "parent {") {
+			t.Error("unexpected document")
+			w.WriteHeader(400)
+			return
+		}
+		const item = `{"__typename":"Issue","number":1,"title":"fixture","state":"OPEN","url":"https://github.com/demo/project/pull/1","id":"PR_1"}`
+		list := `{"totalCount":1,"nodes":[` + item + `],"pageInfo":{"hasNextPage":false}}`
+		if doc.Query == documents["branch"] {
+			list = `{"nodes":[]}`
+		}
+		if doc.Query == documents["create"] {
+			in := doc.Variables.Input
+			if in.Base != "main" || in.Head != "topic" || in.ID != "R_1" || in.Title != "Example" || in.Body != "test" || created.Swap(true) {
+				t.Error("incorrect or repeated mutation")
+			}
+			io.WriteString(w, `{"data":{"createPullRequest":{"pullRequest":`+item+`}}}`)
+			return
+		}
+		fmt.Fprintf(w, `{"data":{"repository":{"id":"R_1","name":"project","owner":{"login":"demo"},"hasIssuesEnabled":true,"defaultBranchRef":{"name":"main"},"issues":%s,"pullRequests":%s,"issue":%s,"pullRequest":%s}}}`, list, list, item, item)
+	default:
+		t.Error("unknown API route")
+		w.WriteHeader(404)
 	}
 }
