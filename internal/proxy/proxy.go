@@ -26,7 +26,7 @@ type Handler struct {
 
 func New(cfg config.Config, logger *slog.Logger) *Handler {
 	d := &net.Dialer{Timeout: 10 * time.Second}
-	return &Handler{cfg: cfg, log: logger.With("worker", cfg.Worker), lookup: net.DefaultResolver.LookupNetIP, dial: d.DialContext}
+	return &Handler{cfg: cfg, log: logger, lookup: net.DefaultResolver.LookupNetIP, dial: d.DialContext}
 }
 
 func target(r *http.Request) (string, uint16, bool) {
@@ -105,6 +105,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer upstream.Close()
+		stop := context.AfterFunc(r.Context(), func() { upstream.Close() })
+		defer stop()
 		tunnel(w, upstream)
 		return
 	}

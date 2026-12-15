@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-
 	"strings"
 	"time"
 
@@ -151,3 +150,5 @@ func credential(ctx context.Context, c config.Cloud) ([]byte, error) {
 	}
 	return secrets.Refresh(ctx, c.Refresh)
 }
+
+func (g *gateway) Close() { g.transport.CloseIdleConnections() }

@@ -29,11 +29,15 @@ func TestLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m, err := New(t.Context(), c, slog.Default())
+	m, err := Prepare(t.Context(), c, slog.Default(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
+	if err := m.Reserve(); err != nil {
+		t.Fatal(err)
+	}
+	m.Start()
 	request := func(path string, status int) string {
 		req := httptest.NewRequest("POST", "/"+path, nil)
 		req.Host = c.Listen.String()

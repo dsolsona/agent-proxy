@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
-
 	"slices"
 	"strconv"
 	"strings"
@@ -28,7 +28,8 @@ type Manager struct {
 	control, password string
 	log               *slog.Logger
 	active            map[string]*binding
-	closed            bool
+	closed, started   bool
+	failed            func()
 	wg                sync.WaitGroup
 }
 type binding struct {
@@ -45,24 +46,37 @@ func read(ctx context.Context, source config.SecretSource) string {
 	return strings.TrimSpace(string(b))
 }
 
-func New(ctx context.Context, c config.Config, l *slog.Logger) (*Manager, error) {
+func Prepare(ctx context.Context, c config.Config, l *slog.Logger, failed func()) (*Manager, error) {
 	p := c.Postgres
-	m := &Manager{policy: p, listen: c.Listen, control: read(ctx, p.Control), password: read(ctx, p.Password), log: l, active: make(map[string]*binding)}
+	m := &Manager{failed: failed, policy: p, listen: c.Listen, control: read(ctx, p.Control), password: read(ctx, p.Password), log: l, active: make(map[string]*binding)}
 	if !secrets.ValidBearer(m.control) || len(m.control) < 32 || len(m.password) < 32 || m.control == m.password {
 		return nil, errors.New("require distinct local secrets of at least 32 bytes")
 	}
-	for name, r := range p.Resources {
-		if r.Always {
-			m.mu.Lock()
-			b := m.open(name)
-			m.mu.Unlock()
-			if b == nil {
-				m.Close()
-				return nil, errors.New("always-on bind failed")
-			}
+	return m, nil
+}
+
+// Reserve holds every always-on socket without accepting sessions.
+func (m *Manager) Reserve() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, name := range slices.Sorted(maps.Keys(m.policy.Resources)) {
+		if m.policy.Resources[name].Always && m.open(name) == nil {
+			return errors.New("always-on bind failed")
 		}
 	}
-	return m, nil
+	return nil
+}
+
+func (m *Manager) Start() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.started {
+		return
+	}
+	m.started = true
+	for name, b := range m.active {
+		m.wg.Go(func() { m.accept(name, b) })
+	}
 }
 
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +149,9 @@ func (m *Manager) open(name string) *binding {
 	m.active[name] = b
 	m.schedule(name, b)
 	m.log.Info("open", "resource", name)
-	m.wg.Go(func() { m.accept(name, b) })
+	if m.started {
+		m.wg.Go(func() { m.accept(name, b) })
+	}
 	return b
 }
 
@@ -158,6 +174,11 @@ func (m *Manager) accept(name string, b *binding) {
 	for {
 		conn, err := b.Accept()
 		if err != nil {
+			m.mu.Lock()
+			if m.active[name] == b && m.failed != nil {
+				m.failed()
+			}
+			m.mu.Unlock()
 			return
 		}
 		m.mu.Lock()
@@ -200,6 +221,7 @@ func (m *Manager) drop(name string) {
 	}
 	m.log.Info("close", "resource", name)
 }
+
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true

@@ -360,3 +360,14 @@ refresh, invalid TLS keys and password preservation. Fixed a stale client
 fixture reference. go test -race ./internal/..., make check and git diff
 --check passed. No live providers or opt-in fixtures run yet.
 Next run TestStartupRollback and TestShutdown for the supervisor.
+
+## Unified daemon 3 — supervisor
+
+TestStartupRollback and TestShutdown first failed without gateway.Run.
+Preparation now precedes reservation of every primary and always-on socket.
+The supervisor tracks hijacks, cancels refreshes and waits for handlers,
+database sessions and servers. Five race runs of gateway and database,
+make check and git diff --check passed. A disposable v1 HTTP subprocess
+exited cleanly on SIGTERM, restarted on the same port and exited on SIGINT.
+Hijack tests use local HTTP handlers. Real kube upgrade and combined process
+coverage follow in task 5. Next run TestReadDaemon and TestCombinedConflicts.

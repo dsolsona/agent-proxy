@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-
 	"slices"
 	"strconv"
 	"strings"
@@ -26,13 +25,17 @@ type request struct {
 	Params  jsontext.Value `json:"params"`
 }
 
+type gateway struct{ http.Handler }
+
+func (g gateway) Close() { client.CloseIdleConnections() }
+
 func New(ctx context.Context, c config.Config, log *slog.Logger) (http.Handler, error) {
 	data, err := secrets.Resolve(ctx, c.MCP.Token)
 	token := strings.TrimSpace(string(data))
 	if err != nil || len(token) < 32 || !secrets.ValidBearer(token) {
 		return nil, errors.New("require MCP client token of at least 32 bytes")
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return gateway{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != c.Listen.String() || r.RequestURI != "/mcp" || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			log.Warn("deny")
 			w.WriteHeader(403)
@@ -68,7 +71,7 @@ func New(ctx context.Context, c config.Config, log *slog.Logger) (http.Handler, 
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.MarshalWrite(w, reply)
-	}), nil
+	})}, nil
 }
 
 func dispatch(ctx context.Context, servers map[string]config.Server, r request) (any, int) {

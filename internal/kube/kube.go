@@ -46,6 +46,13 @@ users:
 	return err
 }
 
+type gateway struct {
+	http.Handler
+	transport *http.Transport
+}
+
+func (g gateway) Close() { g.transport.CloseIdleConnections() }
+
 func New(c config.Config, l *slog.Logger) (http.Handler, error) {
 	k := c.Kube
 	pem, err := os.ReadFile(k.CA)
@@ -55,7 +62,7 @@ func New(c config.Config, l *slog.Logger) (http.Handler, error) {
 	}
 	target := &url.URL{Scheme: "https", Host: k.Server.String()}
 	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: time.Minute, IdleConnTimeout: time.Minute}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return gateway{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrade := r.Header.Get("Upgrade")
 		websocket := strings.EqualFold(upgrade, "websocket") && r.Header.Get("Sec-WebSocket-Protocol") == "v5.channel.k8s.io"
 		if r.Host != c.Listen.String() || r.URL.IsAbs() || r.Method == "CONNECT" || r.Header.Get("Origin") != "" || upgrade != "" && !websocket {
@@ -99,5 +106,5 @@ func New(c config.Config, l *slog.Logger) (http.Handler, error) {
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { l.Warn("unavailable"); w.WriteHeader(502) },
 		}
 		p.ServeHTTP(w, r)
-	}), nil
+	}), tr}, nil
 }
