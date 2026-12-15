@@ -1,11 +1,13 @@
 package secrets
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
 	"os"
+	"strings"
 	"testing"
 
 	"agent-proxy/internal/config"
@@ -24,7 +26,7 @@ func TestKey(t *testing.T) {
 		if err := os.WriteFile(file, data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		for _, s := range []config.KeySource{{File: file}, {Env: "TEST_PEM"}} {
+		for _, s := range []config.SecretSource{{File: file}, {Env: "TEST_PEM"}} {
 			got, err := Key(t.Context(), s)
 			if err != nil || !key.Equal(got) {
 				t.Fatal("key load")
@@ -32,9 +34,32 @@ func TestKey(t *testing.T) {
 		}
 	}
 	t.Setenv("TEST_PEM", "invalid")
-	for _, s := range []config.KeySource{{}, {Env: "TEST_PEM"}, {File: file, Env: "TEST_PEM"}, {File: file + "missing"}} {
+	for _, s := range []config.SecretSource{{}, {Env: "TEST_PEM"}, {File: file, Env: "TEST_PEM"}, {File: file + "missing"}} {
 		if _, err := Key(t.Context(), s); err == nil {
 			t.Fatal("invalid source")
 		}
+	}
+}
+
+func TestResolve(t *testing.T) {
+	path := t.TempDir() + "/secret"
+	for _, n := range []int{0, 1, 65536, 65537} {
+		data := strings.Repeat(" ", n)
+		t.Setenv("TEST_SECRET", data)
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []config.SecretSource{{File: path}, {Env: "TEST_SECRET"}} {
+			got, err := Resolve(t.Context(), s)
+			if (err == nil) != (n > 0 && n <= 65536) || err == nil && string(got) != data {
+				t.Fatalf("length %d: %v", n, err)
+			}
+		}
+	}
+	t.Setenv("CANCELED_SECRET", "present")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Resolve(ctx, config.SecretSource{Env: "CANCELED_SECRET"}); err == nil {
+		t.Fatal("canceled")
 	}
 }

@@ -34,7 +34,7 @@ func fixture(t *testing.T) (config.GitHub, *rsa.PublicKey) {
 	if err = os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return config.GitHub{AppID: 12, InstallationID: 34, PrivateKey: config.KeySource{File: path}, Repositories: []string{"demo/project"}, Permissions: map[string]string{"contents": "write", "issues": "read", "pull_requests": "write"}}, &k.PublicKey
+	return config.GitHub{AppID: 12, InstallationID: 34, PrivateKey: config.SecretSource{File: path}, Repositories: []string{"demo/project"}, Permissions: map[string]string{"contents": "write", "issues": "read", "pull_requests": "write"}}, &k.PublicKey
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)

@@ -1,4 +1,4 @@
-// Package secrets resolves host-owned GitHub App signing keys.
+// Package secrets resolves bounded host credentials.
 package secrets
 
 import (
@@ -8,8 +8,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
-	"io"
-	"os"
 
 	"agent-proxy/internal/config"
 )
@@ -18,26 +16,10 @@ const maxKey = 64 << 10
 
 var invalid = errors.New("invalid github.private_key RSA PEM")
 
-func Key(ctx context.Context, s config.KeySource) (*rsa.PrivateKey, error) {
-	if !s.Valid() {
-		return nil, invalid
-	}
-	var data []byte
-	switch {
-	case s.File != "":
-		f, err := os.Open(s.File)
-		if err != nil {
-			return nil, errors.New("github.private_key file unavailable")
-		}
-		defer f.Close()
-		data, err = io.ReadAll(io.LimitReader(f, maxKey+1))
-		if err != nil {
-			return nil, invalid
-		}
-	case s.Env != "":
-		data = []byte(os.Getenv(s.Env))
-	default:
-		return provider(ctx, s, "/usr/local/bin", "/usr/bin", "/bin")
+func Key(ctx context.Context, s config.SecretSource) (*rsa.PrivateKey, error) {
+	data, err := Resolve(ctx, s)
+	if err != nil {
+		return nil, err
 	}
 	return parse(data)
 }

@@ -3,8 +3,9 @@ package secrets
 import (
 	"bytes"
 	"context"
-	"crypto/rsa"
+	"encoding/json/v2"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,25 +15,61 @@ import (
 	"agent-proxy/internal/config"
 )
 
-type boundedOutput struct{ buf bytes.Buffer }
+var unavailable = errors.New("secret unavailable")
+
+func Resolve(ctx context.Context, s config.SecretSource) ([]byte, error) {
+	if ctx.Err() != nil || !s.Valid() {
+		return nil, unavailable
+	}
+	var data []byte
+	switch {
+	case s.File != "":
+		f, err := os.Open(s.File)
+		if err != nil {
+			return nil, unavailable
+		}
+		defer f.Close()
+		data, err = io.ReadAll(io.LimitReader(f, maxKey+1))
+		if err != nil {
+			return nil, unavailable
+		}
+	case s.Env != "":
+		data = []byte(os.Getenv(s.Env))
+	default:
+		return provider(ctx, s, "/usr/local/bin", "/usr/bin", "/bin")
+	}
+	return checked(ctx, data)
+}
+
+func checked(ctx context.Context, data []byte) ([]byte, error) {
+	if ctx.Err() != nil || len(data) == 0 || len(data) > maxKey {
+		return nil, unavailable
+	}
+	return data, nil
+}
+
+type boundedOutput struct {
+	buf   bytes.Buffer
+	extra int
+}
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
-	if b.buf.Len()+len(p) > maxKey {
-		return 0, invalid
+	if b.buf.Len()+len(p) > maxKey+b.extra {
+		return 0, unavailable
 	}
 	return b.buf.Write(p)
 }
 
-func provider(ctx context.Context, s config.KeySource, dirs ...string) (*rsa.PrivateKey, error) {
+func provider(ctx context.Context, s config.SecretSource, dirs ...string) ([]byte, error) {
 	if !s.Valid() {
-		return nil, invalid
+		return nil, unavailable
 	}
 	var name string
 	var args []string
 	switch {
 	case s.AWS != nil:
 		name = "aws"
-		args = []string{"secretsmanager", "get-secret-value", "--secret-id", s.AWS.SecretID, "--region", s.AWS.Region, "--query", "SecretString", "--output", "text", "--no-cli-pager"}
+		args = []string{"secretsmanager", "get-secret-value", "--secret-id", s.AWS.SecretID, "--region", s.AWS.Region, "--query", "SecretString", "--output", "json", "--no-cli-pager"}
 	case s.GCP != nil:
 		name = "gcloud"
 		args = []string{"secrets", "versions", "access", s.GCP.Version, "--project", s.GCP.Project, "--secret", s.GCP.Secret, "--quiet"}
@@ -40,7 +77,7 @@ func provider(ctx context.Context, s config.KeySource, dirs ...string) (*rsa.Pri
 		name = "secret-tool"
 		args = []string{"lookup", "service", s.Keyring.Service, "account", s.Keyring.Account}
 	default:
-		return nil, errors.New("github.private_key provider unavailable")
+		return nil, errors.New("secret provider unavailable")
 	}
 	var path string
 	for _, d := range dirs {
@@ -50,7 +87,7 @@ func provider(ctx context.Context, s config.KeySource, dirs ...string) (*rsa.Pri
 		}
 	}
 	if path == "" {
-		return nil, errors.New("github.private_key requires " + name)
+		return nil, errors.New("secret requires " + name)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -67,9 +104,25 @@ func provider(ctx context.Context, s config.KeySource, dirs ...string) (*rsa.Pri
 	}
 	cmd.Env = append(cmd.Env, "PATH=/usr/local/bin:/usr/bin:/bin")
 	var out boundedOutput
+	// Allow JSON escaping and the helper's trailing newline outside the secret limit.
+	if s.AWS != nil {
+		out.extra = 5*maxKey + 4
+	} else if s.Keyring != nil {
+		out.extra = 1
+	}
 	cmd.Stdout = &out
 	if cmd.Run() != nil {
-		return nil, errors.New("github.private_key lookup failed via " + name)
+		return nil, errors.New("secret lookup failed via " + name)
 	}
-	return parse(out.buf.Bytes())
+	data := out.buf.Bytes()
+	if s.AWS != nil {
+		var value string
+		if json.Unmarshal(data, &value) != nil {
+			return nil, unavailable
+		}
+		data = []byte(value)
+	} else if s.Keyring != nil {
+		data = bytes.TrimSuffix(data, []byte("\n"))
+	}
+	return checked(ctx, data)
 }

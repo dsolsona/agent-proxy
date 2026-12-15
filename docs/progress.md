@@ -338,3 +338,13 @@ startup, the v2 example and shared provider behavior await implementation.
 Planning baseline passed `make check` including race tests, vet and all six
 v1 examples. The plan's YAML snippets parsed and the handoff links resolved.
 No guest, Docker integration or live provider checks ran for this docs change.
+
+## Unified daemon 1 — shared resolver
+
+On codex/ap-unified at 6c8c8ac, baseline make check and the pinned Go
+guidance CLI passed. TestResolve first failed to build without SecretSource
+and Resolve. Added bounded byte resolution, structured AWS SecretString
+decoding and separate RSA parsing. Race tests for config, secrets and githubapp,
+make check and git diff --check passed. Helpers were disposable fakes.
+Installed missing guest gh 2.45.0 via apt. No live providers tested.
+Next run TestSecretRotation and migrate the v1 consumers.
