@@ -29,6 +29,12 @@ func provider(ctx context.Context, s config.KeySource, dirs ...string) (*rsa.Pri
 	var name string
 	var args []string
 	switch {
+	case s.AWS != nil:
+		name = "aws"
+		args = []string{"secretsmanager", "get-secret-value", "--secret-id", s.AWS.SecretID, "--region", s.AWS.Region, "--query", "SecretString", "--output", "text", "--no-cli-pager"}
+	case s.GCP != nil:
+		name = "gcloud"
+		args = []string{"secrets", "versions", "access", s.GCP.Version, "--project", s.GCP.Project, "--secret", s.GCP.Secret, "--quiet"}
 	case s.Keyring != nil:
 		name = "secret-tool"
 		args = []string{"lookup", "service", s.Keyring.Service, "account", s.Keyring.Account}

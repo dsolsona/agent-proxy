@@ -26,6 +26,8 @@ func TestProvider(t *testing.T) {
 	}
 	for _, tc := range []struct{ source, name, args string }{
 		{"keyring: {service: agent, account: signing}", "secret-tool", "lookup service agent account signing"},
+		{"aws_secrets_manager: {secret_id: apps/github, region: us-east-1}", "aws", "secretsmanager get-secret-value --secret-id apps/github --region us-east-1 --query SecretString --output text --no-cli-pager"},
+		{"gcp_secret_manager: {project: sample-project, secret: github, version: latest}", "gcloud", "secrets versions access latest --project sample-project --secret github --quiet"},
 	} {
 		var src config.KeySource
 		if err := yaml.Unmarshal([]byte(tc.source), &src); err != nil {

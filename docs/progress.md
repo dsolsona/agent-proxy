@@ -178,3 +178,11 @@ Missing provider test failed before implementation. go test -race
 secret-tool executable, generated RSA PEM, missing executable, oversized
 output, diagnostic redaction and non-RSA denial. Linux Secret Service only.
 No real keyring accessed. Next test fake AWS and GCP secret CLIs.
+
+## GitHub B follow-up — managed secrets
+
+Fake AWS lookup failed as unavailable before adding the CLI adapters.
+go test -race ./internal/secrets, make check and git diff --check passed
+with generated PEM from fake aws and gcloud executables. Host identities,
+actual providers and cloud permissions remain unverified. Next review the
+trust boundaries, then go test -race -count=1 ./... and make test-github.
