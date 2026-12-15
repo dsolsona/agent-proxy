@@ -83,3 +83,28 @@ For a private network, restrict access to the listener at the host firewall.
 formatting, runs vet and validates the example. Tests use in-memory connections
 and a fake resolver. They require no live services. See [AGENTS.md](AGENTS.md)
 for development conventions.
+
+### Optional development VM
+
+The [profile](.microvm.d/config.toml) uses microvm-helper with 4 vCPUs,
+8 GiB RAM, a 40 GiB sparse disk and guest Docker. It is only a development
+environment. Use the following from the repository root with a prepared base.
+
+```sh
+microvm run agent-proxy --prompt - < .microvm.d/task.md
+```
+
+The helper copies your Codex file login into the worker and launches Codex
+without command approval prompts inside the VM. Treat the worker as having
+access to that login. GitHub login transfer is off. The worker gets its own
+source snapshot and Git branch. Updates on either side do not sync automatically.
+
+Reconnect with `microvm codex agent-proxy`. After closing the task, run
+`microvm collect agent-proxy` and review the resulting Git bundle and changes
+before integrating them. Include [the handoff](docs/progress.md) when bringing
+work back so the next worker starts with the latest checkpoint.
+
+To prepare a fresh base, run `microvm config` and `microvm base --rebuild`.
+Use `microvm base info` to inspect the selected image. The helper shares bases
+by environment settings. Changes to base.sh alone do not invalidate the cache.
+Worker setup runs on the current checkout and needs network access for Go modules.

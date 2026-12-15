@@ -1,0 +1,17 @@
+packages = [
+  "build-essential", "ca-certificates", "curl", "git", "gnupg", "jq",
+  "openssl", "postgresql-client", "python3", "ripgrep", "shellcheck",
+]
+docker = true
+codex = true
+codex_auth = true
+github_auth = false
+
+[hooks]
+base = "base.sh"
+setup = "setup.sh"
+
+[vm]
+cpus = 4
+memory_mib = 8192
+disk_gib = 40

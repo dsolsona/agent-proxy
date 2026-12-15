@@ -1,26 +1,33 @@
 # Working on agent-proxy
 
 Build a standalone local gateway for AI agents. Keep VM integration optional. Read
-README.md and docs/roadmap.md before picking up work. Preserve the stock CLI
+README.md, docs/progress.md and docs/roadmap.md before picking up work. Preserve the stock CLI
 experience and keep upstream credentials on the host.
 
 ## Work independently
 
-- Start with git status and the first unfinished acceptance check in the roadmap.
+- Start with git status -sb and git log -5 --oneline. Reconcile docs/progress.md
+  with the current branch. Resume the first unfinished acceptance check.
   Preserve unrelated changes. Choose small reversible defaults and record decisions.
 - Complete a working slice including negative tests, example config and docs.
   Run make check and git diff --check. Commit coherent verified changes locally.
-  Update the roadmap with any unverified behavior and the next concrete test.
+  Include docs/progress.md in each milestone commit. Record what passed,
+  what remains unverified, blockers and the next command or test. Update
+  docs/roadmap.md when priorities, scope or acceptance criteria change.
+  Refresh this file when workflows or standing decisions change.
 - Continue with independent work when an external dependency is unavailable.
   Report exactly what ran. Never claim that mocks prove live compatibility.
 - Leave publishing, real credentials, paid cloud calls and changes to host
-  networking or sibling repositories to explicit user authorization.
+  networking or sibling repositories to explicit user authorization. Inside
+  a worker use only disposable local services. Keep commits on its task branch.
 
 ## Go
 
 - Target go.mod. Use the modern Go guidelines skill when available. Prefer the
   standard library, short packages, explicit dependencies and idiomatic errors.
   Avoid frameworks, speculative interfaces and new dependencies without a reason.
+  In guests without the skill, run the pinned CLI before Go edits with
+  `go run github.com/JetBrains/go-modern-guidelines@v0.1.1 list --go-version 1.27`.
 - Keep cmd thin. Validate strict YAML at startup. Reject ambiguous settings.
   Keep example files executable with the config checker.
 - Focus tests on observable contracts and security boundaries. Exercise allowed
