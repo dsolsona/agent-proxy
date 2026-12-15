@@ -176,7 +176,14 @@ func TestClients(t *testing.T) {
 		t.Fatal("remote changed")
 	}
 	for _, cmd := range []string{"api repos/demo/project", "issue list -R demo/project", "issue view 1 -R demo/project", "pr list -R demo/project", "pr view 1 -R demo/project"} {
-		if !strings.Contains(run(true, "ap gh "+cmd), "fixture") {
+		want := "fixture"
+		if strings.HasPrefix(cmd, "issue ") {
+			want = "fixture issue"
+		}
+		if strings.HasPrefix(cmd, "pr ") {
+			want = "fixture pull"
+		}
+		if !strings.Contains(run(true, "ap gh "+cmd), want) {
 			t.Fatal(cmd)
 		}
 	}
@@ -215,27 +222,58 @@ func fakeAPI(t *testing.T, w http.ResponseWriter, r *http.Request, created *atom
 			Query     string          `json:"query"`
 			Variables createVariables `json:"variables"`
 		}
-		if json.UnmarshalRead(r.Body, &doc) != nil || strings.Contains(doc.Query, "parent {") {
+		if json.UnmarshalRead(r.Body, &doc) != nil || strings.Contains(doc.Query, "parent {") || strings.Contains(doc.Query, "projectCards") {
 			t.Error("unexpected document")
 			w.WriteHeader(400)
 			return
 		}
-		const item = `{"__typename":"Issue","number":1,"title":"fixture","state":"OPEN","url":"https://github.com/demo/project/pull/1","id":"PR_1"}`
-		list := `{"totalCount":1,"nodes":[` + item + `],"pageInfo":{"hasNextPage":false}}`
-		if doc.Query == documents["branch"] {
-			list = `{"nodes":[]}`
-		}
-		if doc.Query == documents["create"] {
+		// Return only the selection for the expected operation. Keep rewritten
+		// documents independent of the production transformations.
+		const issues = `{"number":1,"title":"fixture issue","state":"OPEN","url":"https://github.com/demo/project/issues/1"}`
+		const pull = `{"number":1,"title":"fixture pull","state":"OPEN","url":"https://github.com/demo/project/pull/1"}`
+		const page = `{"totalCount":1,"nodes":[%s],"pageInfo":{"hasNextPage":false,"endCursor":null}}`
+		var fields string
+		switch doc.Query {
+		case documents["issues"]:
+			fields = `"hasIssuesEnabled":true,"issues":` + fmt.Sprintf(page, issues)
+		case documents["pulls"]:
+			fields = `"pullRequests":` + fmt.Sprintf(page, pull)
+		case documents["branch"]:
+			fields = `"pullRequests":{"nodes":[]},"defaultBranchRef":{"name":"main"}`
+		case documents["create"]:
 			in := doc.Variables.Input
 			if in.Base != "main" || in.Head != "topic" || in.ID != "R_1" || in.Title != "Example" || in.Body != "test" || created.Swap(true) {
 				t.Error("incorrect or repeated mutation")
 			}
-			io.WriteString(w, `{"data":{"createPullRequest":{"pullRequest":`+item+`}}}`)
+			io.WriteString(w, `{"data":{"createPullRequest":{"pullRequest":{"id":"PR_1","url":"https://github.com/demo/project/pull/1"}}}}`)
 			return
+		default:
+			switch strings.Join(strings.Fields(doc.Query), " ") {
+			case expectedQuery(t, "repository"):
+				fields = `"id":"R_1","name":"project","owner":{"login":"demo"},"hasIssuesEnabled":true,"defaultBranchRef":{"name":"main"}`
+			case expectedQuery(t, "issue"):
+				fields = `"hasIssuesEnabled":true,"issue":{"__typename":"Issue",` + strings.TrimPrefix(issues, "{")
+			case expectedQuery(t, "pull"):
+				fields = `"pullRequest":` + pull
+			default:
+				t.Error("unrecognized GraphQL selection")
+				w.WriteHeader(400)
+				return
+			}
 		}
-		fmt.Fprintf(w, `{"data":{"repository":{"id":"R_1","name":"project","owner":{"login":"demo"},"hasIssuesEnabled":true,"defaultBranchRef":{"name":"main"},"issues":%s,"pullRequests":%s,"issue":%s,"pullRequest":%s}}}`, list, list, item, item)
+		fmt.Fprintf(w, `{"data":{"repository":{%s}}}`, fields)
 	default:
 		t.Error("unknown API route")
 		w.WriteHeader(404)
 	}
+}
+
+func expectedQuery(t *testing.T, operation string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + operation + ".graphql")
+	if err != nil {
+		t.Error(err)
+		return ""
+	}
+	return strings.Join(strings.Fields(string(b)), " ")
 }

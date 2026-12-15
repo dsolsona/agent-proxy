@@ -108,3 +108,29 @@ func TestCanonicalPagination(t *testing.T) {
 		}
 	}
 }
+
+func TestDetailDocuments(t *testing.T) {
+	for _, tc := range []struct{ kind, number, field string }{{"issue", "number", "issueOrPullRequest"}, {"pull", "pr_number", "pullRequest"}} {
+		f := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var doc struct {
+				Query string `json:"query"`
+			}
+			if json.UnmarshalRead(r.Body, &doc) != nil || strings.Contains(doc.Query, "projectCards") || !strings.Contains(doc.Query, tc.field+"(") || !strings.Contains(doc.Query, "title") {
+				t.Error("unexpected detail selection", tc.kind)
+			}
+			w.Write([]byte(`{"data":{"repository":{}}}`))
+		}))
+		vars := fmt.Sprintf(`{"owner":"demo","repo":"project","%s":1}`, tc.number)
+		send := func(query string) int {
+			resp, err := f.client(true, "").Post(apiOrigin+"/graphql", "application/json", strings.NewReader(graph(query, vars)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			return resp.StatusCode
+		}
+		if send(documents[tc.kind]) != 200 || send(strings.Replace(documents[tc.kind], "title", "title,viewerCanUpdate", 1)) != 403 || f.calls.Load() != 1 {
+			t.Error("detail authorization")
+		}
+	}
+}

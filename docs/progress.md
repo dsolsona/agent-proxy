@@ -265,3 +265,14 @@ links. Wrong repositories, collections, origins and invalid queries are
 discarded. go test -race ./internal/githubapp -run CanonicalPagination,
 make test-github with a numeric next link, make check and git diff --check
 passed. Next verify the gh detail queries against stricter fake responses.
+
+## PR 2 review — current GraphQL fields and fixture fidelity
+
+Both detail documents failed the new selection test and stock gh issue view
+failed against a fixture rejecting projectCards. After exact authorization,
+omit the retired selections from the reviewed outbound queries. The fixture
+checks separate expected documents for all rewritten queries and returns
+operation-specific results. go test -race ./internal/githubapp -run
+'DetailDocuments|TestAPI', make test-github, make check and git diff --check
+passed. Live schema and permissions remain unverified. Next exercise the
+production TLS transport and canceled refresh callers.

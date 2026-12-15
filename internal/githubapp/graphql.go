@@ -86,18 +86,6 @@ func (s *tokens) graphql(r *http.Request) operation {
 	case "repository":
 		allowed = []string{"owner", "name"}
 		v.Repo = v.Name
-		// gh asks for fork parent metadata. Explicit same-repository PR creation
-		// needs only the requested repository, so omit the parent selection.
-		doc.Query = strings.Replace(doc.Query, "parent {\n\t\t\t\t...repo\n\t\t\t}", "", 1)
-		if strings.Contains(doc.Query, "parent") {
-			return deny
-		}
-		b, err := json.Marshal(doc)
-		if err != nil {
-			return deny
-		}
-		r.Body = io.NopCloser(bytes.NewReader(b))
-		r.ContentLength = int64(len(b))
 	case "issues", "pulls":
 		allowed = append(allowed, "limit", "endCursor")
 		states := v.States
@@ -142,5 +130,28 @@ func (s *tokens) graphql(r *http.Request) operation {
 	if !slices.Contains(s.cfg.Repositories, repo) {
 		return deny
 	}
+	// Rewrite only after matching the entire client document and validating
+	// its variables. Never apply these substitutions to arbitrary client text.
+	switch kind {
+	case "repository":
+		// Explicit, same-repository PR creation doesn't need the fork parent.
+		doc.Query = strings.Replace(documents[kind], "parent {\n\t\t\t\t...repo\n\t\t\t}", "", 1)
+	case "issue", "pull":
+		// gh 2.45 requests retired Projects classic fields, including both
+		// branches of the issueOrPullRequest union.
+		const cards = "projectCards(first:100){nodes{project{name}column{name}},totalCount},"
+		doc.Query = strings.ReplaceAll(documents[kind], cards, "")
+	default:
+		return operation{repo, kind}
+	}
+	if strings.Contains(doc.Query, "projectCards") || strings.Contains(doc.Query, "parent {") {
+		return deny
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return deny
+	}
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	r.ContentLength = int64(len(b))
 	return operation{repo, kind}
 }
