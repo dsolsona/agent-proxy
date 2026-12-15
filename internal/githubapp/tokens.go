@@ -39,27 +39,55 @@ type tokens struct {
 	value        string
 	renew, retry time.Time
 	lastErr      error
+	refreshing   chan struct{}
 }
 
 func (s *tokens) Token(ctx context.Context) (string, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		s.mu.Lock()
+		now := s.now()
+		if now.Before(s.retry) {
+			err := s.lastErr
+			s.mu.Unlock()
+			return "", err
+		}
+		if s.value != "" && now.Before(s.renew) {
+			value := s.value
+			s.mu.Unlock()
+			return value, nil
+		}
+		if s.refreshing == nil {
+			s.value = ""
+			s.refreshing = make(chan struct{})
+			go s.runRefresh(now)
+		}
+		done := s.refreshing
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-done:
+		}
+	}
+}
+
+// A client owns its wait, while the gateway owns the bounded refresh.
+// Only a failed grant lookup should start a cooldown for all clients.
+func (s *tokens) runRefresh(now time.Time) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := s.refresh(ctx, now)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
-	if now.Before(s.retry) {
-		return "", s.lastErr
-	}
-	if s.value != "" && now.Before(s.renew) {
-		return s.value, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	s.value = ""
-	if err := s.refresh(ctx, now); err != nil {
+	if err != nil {
 		s.lastErr = err
 		s.retry = s.now().Add(30 * time.Second)
-		return "", err
 	}
-	return s.value, nil
+	close(s.refreshing)
+	s.refreshing = nil
 }
 
 func (s *tokens) invalidate(v string) {
@@ -184,6 +212,8 @@ func (s *tokens) refresh(ctx context.Context, now time.Time) error {
 	if len(wanted) != 0 || s.pinned != nil && !maps.Equal(ids, s.pinned) || !renew.After(s.now()) {
 		return mismatch
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.pinned == nil {
 		s.pinned = ids
 	}

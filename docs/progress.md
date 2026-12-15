@@ -276,3 +276,12 @@ operation-specific results. go test -race ./internal/githubapp -run
 'DetailDocuments|TestAPI', make test-github, make check and git diff --check
 passed. Live schema and permissions remain unverified. Next exercise the
 production TLS transport and canceled refresh callers.
+
+## PR 2 review — refresh lifetime
+
+Canceling the first caller originally returned a transport error and
+blocked the next client. The gateway now owns one bounded refresh while
+each client can cancel its own wait. Failure backoff still applies to real
+grant failures. Five race runs of RefreshSurvives, TestTokens and
+GrantPagination, make check and git diff --check passed. Next exercise
+the production transport with local TLS fixtures.

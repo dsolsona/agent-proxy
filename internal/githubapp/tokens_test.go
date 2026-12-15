@@ -1,6 +1,7 @@
 package githubapp
 
 import (
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -9,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -204,5 +206,53 @@ func TestGrantPagination(t *testing.T) {
 		if _, err := s.Token(t.Context()); (err == nil) != (mode == "ok") {
 			t.Error(mode, err)
 		}
+	}
+}
+
+func TestRefreshSurvivesCanceledCaller(t *testing.T) {
+	cfg, _ := fixture(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var count atomic.Int32
+	tr := roundTrip(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if r.Method == "POST" {
+			if count.Add(1) == 1 {
+				close(entered)
+			}
+			select {
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			case <-release:
+			}
+			w.WriteHeader(201)
+			fmt.Fprintf(w, `{"token":"renewed","expires_at":%q,"permissions":{"contents":"write","issues":"read","pull_requests":"write"}}`, time.Now().Add(time.Hour).Format(time.RFC3339))
+		} else {
+			fmt.Fprint(w, `{"total_count":1,"repositories":[{"id":7,"node_id":"R_1","full_name":"demo/project"}]}`)
+		}
+		return w.Result(), nil
+	})
+	s := &tokens{cfg: cfg, tr: tr, now: time.Now}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := s.Token(ctx); done <- err }()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("refresh did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Error("expected caller cancellation", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("caller blocked on shared refresh")
+	}
+	close(release)
+	if value, err := s.Token(t.Context()); err != nil || value != "renewed" || count.Load() != 1 {
+		t.Error("canceled caller interrupted shared refresh", err)
 	}
 }
