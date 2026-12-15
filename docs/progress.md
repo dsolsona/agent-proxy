@@ -325,3 +325,238 @@ same process-local fixture mask as before. No live App, provider identities,
 public smoke or real repository writes were used for testing. Next repeat
 make test-github before changing the reviewed client documents or Git
 transport. A live App trial still requires separate authorization.
+
+## Next worker — one daemon and shared secrets
+
+PR #2 merged at `4e3c362`. Earlier next actions describe historical runs.
+The [implementation plan](superpowers/plans/2026-12-15-unified-daemon.md)
+and `.microvm.d/task.md` replace the original five-mode assignment.
+Start with `make check`, then task 1. The current runtime still accepts
+one mode per process. This handoff changes documentation only. Combined
+startup, the v2 example and shared provider behavior await implementation.
+
+Planning baseline passed `make check` including race tests, vet and all six
+v1 examples. The plan's YAML snippets parsed and the handoff links resolved.
+No guest, Docker integration or live provider checks ran for this docs change.
+
+## Unified daemon 1 — shared resolver
+
+On codex/ap-unified at 6c8c8ac, baseline make check and the pinned Go
+guidance CLI passed. TestResolve first failed to build without SecretSource
+and Resolve. Added bounded byte resolution, structured AWS SecretString
+decoding and separate RSA parsing. Race tests for config, secrets and githubapp,
+make check and git diff --check passed. Helpers were disposable fakes.
+Installed missing guest gh 2.45.0 via apt. No live providers tested.
+Next run TestSecretRotation and migrate the v1 consumers.
+
+## Unified daemon 2 — credential consumers
+
+TestSecretRotation initially failed to compile against string-only kube
+tokens. All daemon credentials now use SecretSource. V1 scalar fields
+normalize before strict validation, including trimmed PostgreSQL password
+files and untrimmed environment passwords. V2 database secrets will preserve
+exact bytes. Tested token rotation, recovery, denied requests, bounded cloud
+refresh, invalid TLS keys and password preservation. Fixed a stale client
+fixture reference. go test -race ./internal/..., make check and git diff
+--check passed. No live providers or opt-in fixtures run yet.
+Next run TestStartupRollback and TestShutdown for the supervisor.
+
+## Unified daemon 3 — supervisor
+
+TestStartupRollback and TestShutdown first failed without gateway.Run.
+Preparation now precedes reservation of every primary and always-on socket.
+The supervisor tracks hijacks, cancels refreshes and waits for handlers,
+database sessions and servers. Five race runs of gateway and database,
+make check and git diff --check passed. A disposable v1 HTTP subprocess
+exited cleanly on SIGTERM, restarted on the same port and exited on SIGINT.
+Hijack tests use local HTTP handlers. Real kube upgrade and combined process
+coverage follow in task 5. Next run TestReadDaemon and TestCombinedConflicts.
+
+## Unified daemon 4 — combined configuration
+
+TestReadDaemon and TestCombinedConflicts first failed without ReadDaemon.
+Implemented strict v2 sections in stable order, shared validation, endpoint
+and normalized source conflict checks, the combined example and migration.
+All CLI commands now use the daemon reader. Race tests for config and
+cmd/agent-proxy, make check, the rebuilt bin/agent-proxy check -config
+examples/combined.yaml and git diff --check passed. Offline tests use
+missing files, an empty PATH and an occupied port. Reference checks cannot
+detect equal values stored under different names. Next run TestCombinedProcess
+and all six handlers with a synthetic installation grant, then local fixtures.
+
+## Unified daemon 5 — local acceptance on codex/ap-unified
+
+This supersedes the pre-implementation handoff. The branch starts at
+6c8c8ac after merged PR #2. The shared resolver (6c5f90a), v1 credential
+consumers (e15039c), supervisor (4f2a67e) and combined reader (a365807)
+are exercised together in this milestone.
+
+TestCombinedProcess built both CLIs and passed on the first run. One v2
+process denied HTTP, listed only the assigned MCP tool, denied the MCP token
+on PostgreSQL control, ran all three ap operations, stopped on SIGTERM with
+a TCP connection to the data port and released every address. TestAllListeners
+used temporary certificates, an in-memory GitHub grant transport and a
+local TLS cluster backend. It exercised six simultaneous handlers, crossed
+CONNECT passwords, client certificate enforcement and cancellation with
+pending CONNECT handshakes and a WebSocket upgrade. Five race runs of gateway and
+database passed. Added a direct regression for daemon-owned refresh shutdown.
+
+Two review tests exposed gaps. Encoded gcloud output needed decoding to
+preserve secret bytes through CLI formatting. Checked the installed SDK
+formatter offline with synthetic data and tested exact size limits with a
+fake executable. Public TLS and pinned client certificate paths could
+alias secrets across modes. The checker now rejects those references.
+It cannot detect symlinks or equal values at different sources. V2 PostgreSQL
+file passwords preserve spaces and newlines. V1 password files retain trimming.
+
+Guest versions were Ubuntu 24.04.5 amd64, Go 1.27.5 (module 1.27.1),
+Make 4.3, GCC 13.3.0, Docker client/server 29.10.2, Git 2.43.0, gh 2.45.0,
+socat 1.8.0.0, OpenSSL 3.0.13, curl 8.5.0, Google Cloud SDK 595.0.0,
+kind 0.33.0, kindest/node v1.37.0, kubectl v1.37.4, psql and PostgreSQL
+16.16, Python 3.12.16 and MCP SDK 1.26.0. The guest initially lacked gh,
+installed from the Ubuntu archive. No worker login was used.
+
+The first sequential release run passed with disposable client state.
+
+```sh
+make check
+go test -race -count=1 -timeout 45s ./...
+make test-github
+make test-cloud
+make test-kube
+(umask 022 && make test-postgres)
+make test-mcp
+git diff --check
+git status -sb
+```
+
+Repeated the entire sequence after tightening certificate conflict checks.
+Both runs passed without fixture failures or retries. The two PostgreSQL
+403 responses were expected denials. All seven examples passed. Local
+Markdown links and anchors checked out. The fixture scripts removed both
+kind clusters, database storage, scratch clients and temporary credentials.
+Removed the guest fixture images and newly created empty kind network.
+Verified no containers, volumes, images or running agent-proxy remained.
+Only Docker's default networks remained. Guest package and build caches
+may persist until teardown.
+
+No public smoke, live GitHub App, cloud identity, keyring or managed secret
+store was exercised. Synthetic grants and executables cannot establish
+live compatibility. These results describe the original implementation run.
+Next run `make check` after integration, then the sequence above before
+release. Live provider trials need separate authorization.
+
+## PR 3 self-review — resolver and file lifetime
+
+Rechecked 4e3c362..865103a on codex/ap-unified. Baseline make check passed.
+GOPROXY=off could not load deprecation metadata, so the pinned guidelines
+CLI ran from the local module download cache via a file proxy.
+
+A piped secret-tool fake originally added a newline. With the host-supplied
+pipe semantics, the resolver dropped a real LF and accepted 65,537 bytes
+ending in LF. The fake and resolver now preserve every byte. A FIFO
+outlived a canceled lookup. Secrets and PEM inputs now open nonblocking
+and require regular descriptors. A fake keyring helper also received
+unrelated daemon secrets. Helpers now inherit selected identity settings.
+Review the documented environment list when migrating provider setups.
+Regular files on a stalled filesystem still depend on OS I/O completion.
+
+The failing pipe, size, FIFO and environment tests now pass. V1 trimmed
+and v2 exact PostgreSQL file passwords have separate coverage. Uncached
+race tests for secrets, kube, database, githubapp and cloud, make check
+and git diff --check passed. No real keyring or provider was used.
+Next run strict schema and v1 compatibility regressions.
+
+## PR 3 self-review — schema boundaries
+
+Reproduced silent fractional version, port and App ID truncation, a binary
+YAML field name bypassing the v1 scalar conversion, an empty extra HTTP
+mode, a boolean environment name, an empty v2 refresh alongside a token,
+and a normalized kube certificate collision. Legacy empty unused alternatives
+and aliases failed to load. The strict decoders now read the original bytes
+with separate v1 field types before common validation. These regressions,
+uncached race tests for config and cmd/agent-proxy, make check and
+git diff --check passed. Null and merge keys remain intentionally unsupported.
+Next exercise client disconnects, data-port peers and six-mode operation.
+
+## PR 3 self-review — isolation, lifecycle and final verification
+
+Reviewed the entire change from 4e3c362 through the five implementation
+commits and rechecked the review fixes. The first two fixes are 4c13fdb
+and 47af253. Restored the base worker prompt to keep VM task assignments
+out of the daemon change. Treat that old prompt as historical.
+
+New failing tests reproduced acceptance of unassigned PostgreSQL data peers,
+duplicate bearer headers and ambiguous Origin headers. Go handled OPTIONS *
+ahead of listener checks and inside the GitHub tunnel. Those requests now
+reach policy checks. These 200 responses did not demonstrate upstream access.
+A disconnected cloud client left its request running. A stalled TLS peer
+blocked cleanup of hijacked sockets. A failed GitHub grant left idle transport
+cleanup undone, and separate MCP gateways reused the same connection pool.
+The focused regressions now pass. The race detector also caught unsynchronized
+log inspection in the cloud test, which now reads a disposable log file.
+
+The original six-handler test assembled incomplete configurations directly.
+It now parses one valid v2 document and checks HTTP policy, authenticated
+CONNECT and TLS, a failed cloud lookup, GitHub denials and synthetic grants,
+Kubernetes mTLS and WebSocket teardown, PostgreSQL control and MCP initialize.
+The three-mode subprocess test now waits for a PostgreSQL password challenge
+before SIGTERM. This proves admission into authentication, not a SQL session.
+The subprocess binaries use ordinary builds. Repeated in-process race tests
+cover cancellation during bind, separate rollback failures, sibling shutdown,
+stalled TLS and immediate address reuse.
+
+Passed sequentially in the guest with isolated homes and offline Go modules
+
+- `go test -race -count=5 ./internal/gateway ./internal/database`
+- `make check` including vet and all seven examples
+- `go test -race -count=1 -timeout 45s ./...`
+- `make test-github` with Git 2.43.0 and gh 2.45.0 in offline Docker
+- `make test-cloud` with Google Cloud SDK 595.0.0 against local fakes
+- `make test-mcp` with the build command replaced by a verified local
+  image check. Recovered the previous fixture from guest BuildKit history
+  47cn43zh3xuvvxro2l1lad9df, checked SHA-256 for the manifest, config and
+  every layer, compared fixture.py with the checkout and used --pull=never.
+  SDK listing, calls and denials passed. No fresh pip build was attempted.
+- `git diff --check` and `git diff 4e3c362 --check`
+
+Between cloud and MCP, `docker image inspect kindest/node:v1.37.0` and
+`docker image inspect postgres:16` both returned No such image. Running
+the targets would pull from external registries. The original release runs
+predate these fixes. When those images are available locally, next run
+`make test-kube` and then `(umask 022 && make test-postgres)`. Local TLS,
+protocol and lifecycle tests do not establish stock client compatibility.
+
+Go 1.27.5, Docker 29.10.2, kind 0.33.0, kubectl 1.37.4 and psql 16.16.
+Removed the restored image. No containers, images, volumes or agent-proxy
+processes remained. Guest build caches may persist. No public smoke, live
+providers, real keyring, worker login or GitHub publication used in review.
+
+## PR 3 final guest verification
+
+With public fixture downloads authorized, reran the previously blocked
+checks against 7515f7d in order with disposable client state and synthetic
+credentials. All three standard targets passed on the first attempt.
+
+- `make test-kube` pulled kindest/node:v1.37.0 and verified client
+  certificate enforcement, discovery, pod listing, RBAC denial despite
+  caller impersonation, watch, logs and WebSocket exec (etcd 3.7.0).
+- `(umask 022 && make test-postgres)` pulled postgres:16. Stock psql
+  returned `reader|t` and `LATIN1|integration`. Both control 403s were
+  expected. Secret recovery, wrong CA and role denials, active disconnect,
+  port reuse, shutdown and log checks passed.
+- `make test-mcp` ran the unmodified Docker build and SDK fixture.
+  Listing, calls and denials passed across two backends. Pydantic warned
+  about an unresolved lifespan annotation during startup. Both servers
+  started and shut down successfully.
+
+No code regression was confirmed. These runs supersede the missing-image
+blockers and the earlier MCP build substitution. Removed the three fixture
+images and empty kind network. No containers, volumes, images or running
+agent-proxy remained. Only default Docker networks remained. Build caches
+may persist. Live provider and real keyring compatibility remain unverified.
+
+Final `make check` (including all seven examples and vet),
+`go test -race -count=1 -timeout 45s ./...`, `git diff --check` and
+`git diff 4e3c362 --check` passed. Next step is operator publication of
+codex/ap-unified to update PR 3. No push was performed by the reviewer.

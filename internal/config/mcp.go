@@ -7,7 +7,7 @@ import (
 )
 
 type MCP struct {
-	Token   string
+	Token   SecretSource
 	Servers map[string]Server
 }
 
@@ -19,7 +19,7 @@ type Server struct {
 var toolName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 
 func (m *MCP) validate(local netip.AddrPort) error {
-	if len(m.Servers) == 0 || len(m.Servers) > 16 || m.Token == "" {
+	if len(m.Servers) == 0 || len(m.Servers) > 16 || !m.Token.Valid() {
 		return errors.New("MCP requires client token and 1-16 servers")
 	}
 	for name, s := range m.Servers {

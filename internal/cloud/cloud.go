@@ -10,13 +10,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 
 	"agent-proxy/internal/config"
 	"agent-proxy/internal/intercept"
+	"agent-proxy/internal/secrets"
 )
 
 var services = []string{"compute.googleapis.com", "storage.googleapis.com", "cloudresourcemanager.googleapis.com", "servicenetworking.googleapis.com"}
@@ -29,8 +28,8 @@ type gateway struct {
 	log           *slog.Logger
 }
 
-func New(c config.Cloud, log *slog.Logger) (http.Handler, error) {
-	cert, err := tls.LoadX509KeyPair(c.Cert, c.Key)
+func New(ctx context.Context, c config.Cloud, log *slog.Logger) (http.Handler, error) {
+	cert, err := secrets.Certificate(ctx, c.Cert, c.Key)
 	if err != nil {
 		return nil, errors.New("invalid cloud key pair")
 	}
@@ -39,7 +38,11 @@ func New(c config.Cloud, log *slog.Logger) (http.Handler, error) {
 			return nil, errors.New("missing cloud certificate name")
 		}
 	}
-	password, err := intercept.ClientPassword(c.Password)
+	raw, err := secrets.Resolve(ctx, c.Password)
+	if err != nil {
+		return nil, err
+	}
+	password, err := intercept.Password(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -71,16 +74,31 @@ func (g *gateway) tunnel(w http.ResponseWriter, r *http.Request, name string) {
 	defer conn.Close()
 	// One origin-form request per tunnel. Bound header parsing separately from streaming.
 	limit := &io.LimitedReader{R: conn, N: 64 << 10}
-	req, err := http.ReadRequest(bufio.NewReader(limit))
+	reader := bufio.NewReader(limit)
+	req, err := http.ReadRequest(reader)
 	if err != nil {
 		return
 	}
-	limit.N = 1 << 60
+	limit.N = 1
 	conn.SetDeadline(time.Now().Add(time.Hour))
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 	defer cancel()
+	// Hijacking detaches net/http's client disconnect watcher. No more
+	// bytes are expected for the single bodyless request on this tunnel.
+	if req.Body == http.NoBody {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = reader.ReadByte()
+			cancel()
+		}()
+		defer func() {
+			conn.SetReadDeadline(time.Now())
+			<-done
+		}()
+	}
 	status := g.forward(ctx, conn, req, name)
-	if status != 0 {
+	if status != 0 && ctx.Err() == nil {
 		g.log.Warn("deny", "status", status)
 		io.WriteString(conn, "HTTP/1.1 "+statusText(status)+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 	}
@@ -109,7 +127,7 @@ func (g *gateway) forward(ctx context.Context, w io.Writer, r *http.Request, nam
 	}
 	data, err := credential(ctx, g.credentials)
 	token := strings.TrimSpace(string(data))
-	if err != nil || token == "" {
+	if err != nil || !secrets.ValidBearer(token) {
 		return 502
 	}
 	out := r.Clone(ctx)
@@ -143,12 +161,9 @@ func (g *gateway) forward(ctx context.Context, w io.Writer, r *http.Request, nam
 // No client input enters argv, the environment or stdin.
 func credential(ctx context.Context, c config.Cloud) ([]byte, error) {
 	if c.Refresh == "" {
-		return os.ReadFile(c.Token)
+		return secrets.Resolve(ctx, c.Token)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, c.Refresh)
-	cmd.Env = []string{"PATH=/usr/bin:/bin"}
-	cmd.Stderr = io.Discard
-	return cmd.Output()
+	return secrets.Refresh(ctx, c.Refresh)
 }
+
+func (g *gateway) Close() { g.transport.CloseIdleConnections() }

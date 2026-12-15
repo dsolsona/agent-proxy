@@ -2,7 +2,7 @@
 
 [Operator guide](README.md) · [Complete example](../examples/kube.yaml)
 
-Run one gateway per context. The client proves its identity with a local
+Each daemon supports one Kubernetes context. The client proves its identity with a local
 certificate. The gateway pins that certificate and uses a separate service
 account to talk to Kubernetes. Cluster RBAC controls allowed operations.
 
@@ -10,6 +10,12 @@ For a disposable demonstration use `make test-kube`. The steps below assume
 you already have an authorized cluster, a dedicated service account and its
 CA. Start with a private directory and fresh keys. These example pairs expire
 after seven days.
+
+In a [combined file](README.md#resolve-host-secrets), move `listen` and `peer`
+under `kube`. Use sources for `key` and `token`. Keep `client`, `cert` and `ca`
+as paths. On the trusted side run `bin/agent-proxy kubeconfig -config config.yaml`.
+It selects the one kube endpoint offline and emits only client-side paths.
+Distribute that output with the public gateway certificate.
 
 ## On the gateway
 

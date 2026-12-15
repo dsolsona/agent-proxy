@@ -9,8 +9,33 @@ Run `make fmt` after Go edits. Run `make check` to build both binaries, run
 race tests, check formatting, run vet and validate every example. Initial
 module downloads may need network access.
 
-Run these optional targets sequentially. Leave their ports free. Docker
-fixtures may pull images and download packages. Prefer a disposable environment.
+`TestCombinedProcess` builds temporary CLI binaries and runs HTTP, MCP
+and PostgreSQL in one subprocess. The child binaries use ordinary Go builds.
+The race detector covers the test process, including `TestAllListeners`.
+That test loads a six-section v2 document, checks TLS on both CONNECT
+listeners, upgrades a local Kubernetes stream and exercises PostgreSQL
+control and MCP initialization. A fake transport handles GitHub grants.
+The cloud token is intentionally absent to test failure isolation.
+Use `go test -race -count=5 ./internal/gateway ./internal/database`
+to repeat lifecycle tests. Keep GitHub grant transport injection internal.
+The default suite needs OpenSSL and makes no live provider calls.
+
+Run the local release checks sequentially in a disposable guest.
+
+```sh
+make check
+go test -race -count=1 -timeout 45s ./...
+make test-github
+make test-cloud
+make test-kube
+(umask 022 && make test-postgres)
+make test-mcp
+git diff --check
+git status -sb
+```
+
+Public smoke and live provider trials are separate opt-in checks.
+Leave fixture ports free. Docker fixtures may pull images and download packages.
 
 | Target | Requires | What it exercises |
 | --- | --- | --- |
@@ -30,7 +55,8 @@ The gateway itself needs no VM.
 
 The [development profile](../.microvm.d/config.toml) requests 4 vCPUs,
 8 GiB RAM, a 40 GiB sparse disk and Docker inside the guest. Review the
-profile, guest hooks and [initial task](../.microvm.d/task.md) before launch.
+profile and guest hooks before launch. The [old worker task](../.microvm.d/task.md)
+is historical. Write the current assignment in a private file before launch.
 The task starts autonomous development. Codex runs without command approvals
 inside the VM. The helper can copy the operator's credentials. Check
 `codex_auth` and `github_auth` in the resolved config. For a credential
@@ -43,7 +69,7 @@ microvm check
 microvm config
 microvm base
 microvm base info
-microvm run proxy-dev --prompt "$(cat .microvm.d/task.md)"
+microvm run proxy-dev --prompt "$(cat .local/task.md)"
 ```
 
 The helper reuses compatible bases. Use `microvm base --rebuild` after

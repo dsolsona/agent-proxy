@@ -6,33 +6,25 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
-	"net/http"
-	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
-	"agent-proxy/internal/cloud"
 	"agent-proxy/internal/config"
-	"agent-proxy/internal/database"
-	"agent-proxy/internal/githubapp"
+	"agent-proxy/internal/gateway"
 	"agent-proxy/internal/kube"
-	"agent-proxy/internal/mcp"
-	"agent-proxy/internal/proxy"
 )
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(os.Args[1:], logger); err != nil {
+	if err := run(os.Args[1:], logger, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, logger *slog.Logger) error {
+func run(args []string, logger *slog.Logger, out io.Writer) error {
 	if len(args) == 0 || args[0] != "check" && args[0] != "serve" && args[0] != "kubeconfig" {
 		return errors.New("usage: agent-proxy {check|serve|kubeconfig} -config FILE")
 	}
@@ -49,79 +41,23 @@ func run(args []string, logger *slog.Logger) error {
 		return err
 	}
 	defer file.Close()
-	cfg, err := config.Read(file)
+	modes, err := config.ReadDaemon(file)
 	if err != nil {
 		return err
 	}
 	if args[0] == "check" {
-		fmt.Println("configuration valid")
+		fmt.Fprintln(out, "configuration valid")
 		return nil
 	}
 	if args[0] == "kubeconfig" {
-		return kube.Write(os.Stdout, cfg)
-	}
-	server := http.Server{
-		Addr: cfg.Listen.String(), Handler: proxy.New(cfg, logger),
-		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 60 * time.Second,
-		MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
-	}
-	if cfg.GitHub != nil {
-		server.Handler, err = githubapp.New(cfg, logger)
-		if err != nil {
-			return err
+		for _, cfg := range modes {
+			if cfg.Kube != nil {
+				return kube.Write(out, cfg)
+			}
 		}
+		return errors.New("kube listener required")
 	}
-	if cfg.MCP != nil {
-		server.Handler, err = mcp.New(cfg, logger)
-		if err != nil {
-			return err
-		}
-	}
-	if cfg.Cloud != nil {
-		server.Handler, err = cloud.New(*cfg.Cloud, logger)
-		if err != nil {
-			return err
-		}
-	}
-	if cfg.Kube != nil {
-		server.TLSConfig, err = kube.ListenerTLS(*cfg.Kube)
-		if err != nil {
-			return err
-		}
-		server.Handler, err = kube.New(cfg, logger)
-		if err != nil {
-			return err
-		}
-	}
-	if cfg.Postgres != nil {
-		manager, err := database.New(cfg, logger)
-		if err != nil {
-			return err
-		}
-		defer manager.Close()
-		server.Handler = manager
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer cancel()
-		go func() { <-ctx.Done(); server.Close() }()
-	}
-	handler := server.Handler
-	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		peer, e := netip.ParseAddrPort(r.RemoteAddr)
-		if e != nil || peer.Addr() != cfg.Peer {
-			logger.Warn("deny", "reason", "peer")
-			w.WriteHeader(403)
-			return
-		}
-		handler.ServeHTTP(w, r)
-	})
-	logger.Info("starting", "worker", cfg.Worker, "listen", server.Addr)
-	if cfg.Kube != nil {
-		err = server.ListenAndServeTLS("", "")
-	} else {
-		err = server.ListenAndServe()
-	}
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	return gateway.Run(ctx, modes, logger)
 }

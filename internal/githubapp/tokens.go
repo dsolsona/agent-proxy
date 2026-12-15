@@ -3,6 +3,7 @@ package githubapp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -31,6 +32,8 @@ type identity struct {
 }
 
 type tokens struct {
+	lifetime     context.Context
+	wg           sync.WaitGroup
 	cfg          config.GitHub
 	tr           http.RoundTripper
 	now          func() time.Time
@@ -62,7 +65,7 @@ func (s *tokens) Token(ctx context.Context) (string, error) {
 		if s.refreshing == nil {
 			s.value = ""
 			s.refreshing = make(chan struct{})
-			go s.runRefresh(now)
+			s.wg.Go(func() { s.runRefresh(now) })
 		}
 		done := s.refreshing
 		s.mu.Unlock()
@@ -77,7 +80,7 @@ func (s *tokens) Token(ctx context.Context) (string, error) {
 // A client owns its wait, while the gateway owns the bounded refresh.
 // Only a failed grant lookup should start a cooldown for all clients.
 func (s *tokens) runRefresh(now time.Time) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(cmp.Or(s.lifetime, context.Background()), 30*time.Second)
 	defer cancel()
 	err := s.refresh(ctx, now)
 	s.mu.Lock()
@@ -182,7 +185,7 @@ func (s *tokens) refresh(ctx context.Context, now time.Time) error {
 		return errors.New("github.permissions grant mismatch")
 	}
 	renew := grant.Expires.Add(-5 * time.Minute)
-	if grant.Token == "" || strings.ContainsAny(grant.Token, " \r\n\t") || !renew.After(now) {
+	if !secrets.ValidBearer(grant.Token) || !renew.After(now) {
 		return errors.New("invalid github installation token or expiry")
 	}
 	ids := map[string]identity{}

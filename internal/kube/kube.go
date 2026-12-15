@@ -12,11 +12,11 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/secrets"
 )
 
 func Write(w io.Writer, c config.Config) error {
@@ -45,26 +45,33 @@ users:
 	return err
 }
 
+type gateway struct {
+	http.Handler
+	transport *http.Transport
+}
+
+func (g gateway) Close() { g.transport.CloseIdleConnections() }
+
 func New(c config.Config, l *slog.Logger) (http.Handler, error) {
 	k := c.Kube
-	pem, err := os.ReadFile(k.CA)
+	pem, err := secrets.ReadPEM(k.CA)
 	pool := x509.NewCertPool()
 	if err != nil || !pool.AppendCertsFromPEM(pem) {
 		return nil, errors.New("invalid cluster CA")
 	}
 	target := &url.URL{Scheme: "https", Host: k.Server.String()}
 	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: time.Minute, IdleConnTimeout: time.Minute}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return gateway{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrade := r.Header.Get("Upgrade")
 		websocket := strings.EqualFold(upgrade, "websocket") && r.Header.Get("Sec-WebSocket-Protocol") == "v5.channel.k8s.io"
-		if r.Host != c.Listen.String() || r.URL.IsAbs() || r.Method == "CONNECT" || r.Header.Get("Origin") != "" || upgrade != "" && !websocket {
+		if r.Host != c.Listen.String() || r.URL.IsAbs() || r.Method == "CONNECT" || len(r.Header.Values("Origin")) != 0 || upgrade != "" && !websocket {
 			l.Warn("deny")
 			w.WriteHeader(403)
 			return
 		}
-		data, err := os.ReadFile(k.Token)
+		data, err := secrets.Resolve(r.Context(), k.Token)
 		token := strings.TrimSpace(string(data))
-		if err != nil || token == "" {
+		if err != nil || !secrets.ValidBearer(token) {
 			l.Warn("unavailable")
 			w.WriteHeader(502)
 			return
@@ -98,5 +105,5 @@ func New(c config.Config, l *slog.Logger) (http.Handler, error) {
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { l.Warn("unavailable"); w.WriteHeader(502) },
 		}
 		p.ServeHTTP(w, r)
-	}), nil
+	}), tr}, nil
 }

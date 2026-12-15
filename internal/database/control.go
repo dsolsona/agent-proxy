@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,16 +18,19 @@ import (
 	"time"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/secrets"
 )
 
 type Manager struct {
 	mu                sync.Mutex
 	policy            *config.Postgres
 	listen            netip.AddrPort
+	peer              netip.Addr
 	control, password string
 	log               *slog.Logger
 	active            map[string]*binding
-	closed            bool
+	closed, started   bool
+	failed            func()
 	wg                sync.WaitGroup
 }
 type binding struct {
@@ -36,38 +39,51 @@ type binding struct {
 	idle     *time.Timer
 }
 
-func read(path string) string {
-	b, err := os.ReadFile(path)
+func read(ctx context.Context, source config.SecretSource) string {
+	b, err := secrets.Resolve(ctx, source)
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
 }
 
-func New(c config.Config, l *slog.Logger) (*Manager, error) {
+func Prepare(ctx context.Context, c config.Config, l *slog.Logger, failed func()) (*Manager, error) {
 	p := c.Postgres
-	m := &Manager{policy: p, listen: c.Listen, control: read(p.Control), password: read(p.Password), log: l, active: make(map[string]*binding)}
-	if len(m.control) < 32 || len(m.password) < 32 || m.control == m.password {
+	m := &Manager{failed: failed, policy: p, listen: c.Listen, peer: c.Peer, control: read(ctx, p.Control), password: read(ctx, p.Password), log: l, active: make(map[string]*binding)}
+	if !secrets.ValidBearer(m.control) || len(m.control) < 32 || len(m.password) < 32 || m.control == m.password {
 		return nil, errors.New("require distinct local secrets of at least 32 bytes")
 	}
-	for name, r := range p.Resources {
-		if r.Always {
-			m.mu.Lock()
-			b := m.open(name)
-			m.mu.Unlock()
-			if b == nil {
-				m.Close()
-				return nil, errors.New("always-on bind failed")
-			}
+	return m, nil
+}
+
+// Reserve holds every always-on socket without accepting sessions.
+func (m *Manager) Reserve() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, name := range slices.Sorted(maps.Keys(m.policy.Resources)) {
+		if m.policy.Resources[name].Always && m.open(name) == nil {
+			return errors.New("always-on bind failed")
 		}
 	}
-	return m, nil
+	return nil
+}
+
+func (m *Manager) Start() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.started {
+		return
+	}
+	m.started = true
+	for name, b := range m.active {
+		m.wg.Go(func() { m.accept(name, b) })
+	}
 }
 
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed || r.Host != m.listen.String() || r.Method != "POST" || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+m.control)) != 1 {
+	if m.closed || r.Host != m.listen.String() || r.Method != "POST" || len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+m.control)) != 1 {
 		m.log.Warn("deny")
 		w.WriteHeader(403)
 		return
@@ -134,7 +150,9 @@ func (m *Manager) open(name string) *binding {
 	m.active[name] = b
 	m.schedule(name, b)
 	m.log.Info("open", "resource", name)
-	m.wg.Go(func() { m.accept(name, b) })
+	if m.started {
+		m.wg.Go(func() { m.accept(name, b) })
+	}
 	return b
 }
 
@@ -157,7 +175,18 @@ func (m *Manager) accept(name string, b *binding) {
 	for {
 		conn, err := b.Accept()
 		if err != nil {
+			m.mu.Lock()
+			if m.active[name] == b && m.failed != nil {
+				m.failed()
+			}
+			m.mu.Unlock()
 			return
+		}
+		peer, err := netip.ParseAddrPort(conn.RemoteAddr().String())
+		if err != nil || peer.Addr() != m.peer {
+			conn.Close()
+			m.log.Warn("deny", "reason", "peer", "resource", name)
+			continue
 		}
 		m.mu.Lock()
 		if m.active[name] != b || len(b.sessions) >= 64 {
@@ -199,6 +228,7 @@ func (m *Manager) drop(name string) {
 	}
 	m.log.Info("close", "resource", name)
 }
+
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true

@@ -1,6 +1,17 @@
 # Delivery plan
 
-Proceed in order. A milestone is complete when its checks pass and the working
+## Unified daemon
+
+The [one daemon plan](superpowers/plans/2026-12-15-unified-daemon.md)
+is implemented. Version 2 combines up to six independent listeners with
+shared secret sources. Version 1 uses the same supervisor. See the
+[migration guide](README.md#migrate-two-v1-files) and [verification notes](progress.md).
+Keep offline and disposable integration checks as release gates. Live App
+and provider validation still require specific authorization.
+
+## Capability history and backlog
+
+A milestone is complete when its checks pass and the working
 example and limitations are documented. Keep changes local.
 
 1. **HTTP and HTTPS.** Validate YAML, enforce peer, domain, port and IP rules,

@@ -28,8 +28,8 @@ func certificate(t *testing.T, c *config.GitHub) tls.Certificate {
 	t.Helper()
 	d := t.TempDir()
 	c.Cert = d + "/server"
-	c.Key = d + "/key"
-	c.ClientToken = d + "/password"
+	c.Key.File = d + "/key"
+	c.ClientToken.File = d + "/password"
 	openssl := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("openssl", args...)
@@ -44,10 +44,10 @@ func certificate(t *testing.T, c *config.GitHub) tls.Certificate {
 		t.Fatal(err)
 	}
 	openssl("x509", "-req", "-in", "csr", "-CA", "ca", "-CAkey", "ca.key", "-CAcreateserial", "-days", "1", "-extfile", "ext", "-out", "server")
-	if err := os.WriteFile(c.ClientToken, []byte(strings.Repeat("ab", 32)), 0600); err != nil {
+	if err := os.WriteFile(c.ClientToken.File, []byte(strings.Repeat("ab", 32)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cert, err := tls.LoadX509KeyPair(c.Cert, c.Key)
+	cert, err := tls.LoadX509KeyPair(c.Cert, c.Key.File)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func setup(t *testing.T, h http.Handler) *rig {
 	upstream.StartTLS()
 	t.Cleanup(upstream.Close)
 	tr := fixtureTransport(t, upstream, f.roots)
-	g, err := newGateway(config.Config{GitHub: &cfg}, slog.New(slog.DiscardHandler), tr, now)
+	g, err := newGateway(t.Context(), config.Config{GitHub: &cfg}, slog.New(slog.DiscardHandler), tr, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestStartupRefusal(t *testing.T) {
 		io.WriteString(w, "sensitive")
 		return w.Result(), nil
 	})
-	if h, err := newGateway(config.Config{GitHub: &cfg}, slog.Default(), tr, time.Now); h != nil || err == nil || !strings.Contains(err.Error(), "422") || strings.Contains(err.Error(), "sensitive") {
+	if h, err := newGateway(t.Context(), config.Config{GitHub: &cfg}, slog.Default(), tr, time.Now); h != nil || err == nil || !strings.Contains(err.Error(), "422") || strings.Contains(err.Error(), "sensitive") {
 		t.Fatal("refused grant")
 	}
 }
@@ -303,5 +303,23 @@ func TestAuditAndTimeout(t *testing.T) {
 				t.Fatal("invalid target")
 			}
 		}
+	}
+}
+
+type grantRefusal struct{ closed bool }
+
+func (*grantRefusal) RoundTrip(*http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	w.WriteHeader(403)
+	return w.Result(), nil
+}
+func (tr *grantRefusal) CloseIdleConnections() { tr.closed = true }
+
+func TestGrantFailureCleanup(t *testing.T) {
+	cfg, _ := fixture(t)
+	certificate(t, &cfg)
+	tr := new(grantRefusal)
+	if _, err := New(t.Context(), config.Config{GitHub: &cfg}, slog.Default(), tr); err == nil || !tr.closed {
+		t.Fatal("failed startup retained grant transport")
 	}
 }

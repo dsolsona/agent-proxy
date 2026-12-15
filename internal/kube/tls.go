@@ -2,23 +2,24 @@ package kube
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
-	"os"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/secrets"
 )
 
 // ListenerTLS pins the one local client leaf assigned to this RBAC context.
 // It never uses the upstream cluster CA as a client trust root.
-func ListenerTLS(k config.Kube) (*tls.Config, error) {
-	server, err := tls.LoadX509KeyPair(k.Cert, k.Key)
+func ListenerTLS(ctx context.Context, k config.Kube) (*tls.Config, error) {
+	server, err := secrets.Certificate(ctx, k.Cert, k.Key)
 	if err != nil || server.Leaf.VerifyHostname("127.0.0.1") != nil {
 		return nil, errors.New("invalid local kube gateway certificate or key")
 	}
-	data, err := os.ReadFile(k.Client)
+	data, err := secrets.ReadPEM(k.Client)
 	if err != nil {
 		return nil, errors.New("cannot read local kube client certificate")
 	}

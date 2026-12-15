@@ -30,12 +30,12 @@ process working directory, even if the YAML lives elsewhere.
 
 | Field | Meaning |
 | --- | --- |
-| `version` | Set to `1`. |
+| `version` | Use `2` for one or more sections. Version `1` accepts one. |
 | `worker` | Required label for audit logs. It provides no authentication. |
-| `listen` | Local IPv4 address and nonzero port. Avoid collisions between processes. |
+| `listen` | Local IPv4 address and nonzero port. Choose a distinct endpoint for each section. |
 | `peer` | Exact source IPv4 address the listener accepts. Processes can share this address. |
 
-Add one mode section at the top level. The examples use these ports.
+Add each enabled mode once at the top level. The examples use these ports.
 
 | Section | Port | Client needs | Gateway keeps |
 | --- | --- | --- | --- |
@@ -45,6 +45,99 @@ Add one mode section at the top level. The examples use these ports.
 | [postgres](postgresql.md) | 3132 | ap, control token and local database password | Upstream password and database CA |
 | [mcp](mcp.md) | 3133 | Endpoint and local bearer token | Tool assignments and backend access |
 | [github](github.md) | 3134 | ap, public CA and local CONNECT password | App signing key, installation tokens and TLS key |
+
+## Migrate two v1 files
+
+Keep the v1 files for rollback. To combine [HTTP](../examples/local.yaml)
+and [PostgreSQL](../examples/postgres.yaml), copy
+[combined.yaml](../examples/combined.yaml) to `.local/config.yaml` and
+remove the entire `github` section. Keep one `version: 2` and one `worker`
+label. Copy each old `listen` and `peer` under its mode, then transfer the
+policy, including your HTTP ports and allowlist. Use the same working directory.
+
+Convert secret paths to mappings such as `control: {file: .local/control}`.
+For a database resource change the old `env: DB_PASSWORD` to
+`secret: {env: DB_PASSWORD}`. For a password file use
+`secret: {file: .local/upstream}` and remove any formatting newline.
+V2 preserves every upstream password byte. V1 still trims password files.
+Public certificates, pinned client certificates and CAs stay plain paths.
+
+Check offline, stop the previous processes, then start the combined gateway.
+
+```sh
+bin/agent-proxy check -config .local/config.yaml
+bin/agent-proxy serve -config .local/config.yaml
+```
+
+Keep client endpoints unchanged. Never copy the combined file to a client.
+Omit unused sections entirely. Null values, merge keys, mixed schemas,
+fractional numbers and duplicate fields fail validation. V2 also rejects
+aliases and requires string values for `file` and `env`. V1 still accepts
+simple scalar aliases and empty unused token or database password alternatives.
+Reserve all assigned PostgreSQL ports, including idle ones. No configured
+backend may point to a daemon endpoint.
+Client secrets must use distinct sources from each other and from host keys
+and credentials. Keep public listener certificates and client pins separate
+from all secret files. The checker compares references, including cleaned absolute
+file paths. It cannot detect symlinks or equal values behind different sources.
+
+## Resolve host secrets
+
+In v2 use one source per secret. These are alternatives for a token field.
+Use the same mappings for other secret fields in the table below.
+
+```yaml
+token: {file: .local/token}
+# token: {env: SERVICE_TOKEN}
+# token: {keyring: {service: agent-proxy, account: staging}}
+# token: {aws_secrets_manager: {secret_id: staging/token, region: eu-west-1}}
+# token: {gcp_secret_manager: {project: example-dev, secret: staging-token, version: latest}}
+```
+
+| Fields | When the daemon resolves them |
+| --- | --- |
+| `cloud.key`, `github.key`, `kube.key` | At startup, paired with the public server certificate |
+| `cloud.password`, `github.client_token`, `mcp.token`, `postgres.control`, `postgres.password` | At startup. Rotate client copies and restart together. |
+| `cloud.token`, `kube.token` | On each authorized request |
+| `postgres.resources.*.secret` | After local authentication on each new session |
+| `github.private_key` | During startup grant verification and each installation refresh |
+
+Use regular files for secrets, certificates and CA bundles. Pipes and devices
+are rejected so an absent writer cannot stall startup or shutdown. Replace
+frequently read token files atomically. The daemon reads piped `secret-tool`
+output verbatim. A final newline counts toward the 65,536-byte limit and
+is part of a v2 upstream PostgreSQL password.
+Environment sources hold the value itself. Restart to change the process
+environment. The other providers run a new `secret-tool`, AWS CLI v2
+(SecretString) or `gcloud` process per lookup, which can add latency and
+provider calls. Install the helper in `/usr/local/bin`, `/usr/bin` or `/bin`
+and provision only the required noninteractive access. Helpers get a fixed
+PATH, home, locale and XDG settings plus selected provider settings such
+as the D-Bus session address, AWS profile or Cloud SDK configuration.
+Check [the environment list](../internal/secrets/provider.go) when migrating.
+Keep daemon secret variables separate from those settings. This filtering
+does not sandbox helpers running under the daemon account. Helpers have ten
+seconds. Secrets must be nonempty and at most 65,536 bytes. The daemon
+retains startup credentials and caches GitHub installation tokens. It reads
+other upstream secrets at the times shown above. No inline values, interpolation or
+fallback source is supported. Cloud alone can replace `token` with an
+absolute `refresh` executable as described in the [gcloud guide](gcloud.md).
+
+## Startup and shutdown
+
+Wait for one JSON `ready` event on stderr. The daemon prepares startup
+credentials, TLS listeners, the Kubernetes CA and the GitHub grant before
+binding. A failure here or while reserving required ports stops startup.
+Readiness does not check lazy tokens, PostgreSQL upstream passwords or
+database CAs. A later lookup failure rejects the affected request or session.
+A listener failure stops the group with a nonzero exit.
+SIGINT and SIGTERM stop new work, cancel lookups,
+close tunnels, upgrades and database sessions, and allow up to five seconds
+for graceful HTTP shutdown before forcing remaining connections closed.
+This is a shared HTTP grace period. Total exit time can include cleanup
+and outstanding filesystem I/O. Use local regular files and helpers
+that exit with their parent process. Restart the foreground process to
+apply edits. Use separate daemons for unrelated clients or policies.
 
 ## Decide where to run it
 
@@ -65,7 +158,7 @@ local secrets between clients. Keep private files out of Git. Ignoring
 
 | Symptom | First check |
 | --- | --- |
-| `dedicated loopback listener required` | Use `127.0.0.1` for both addresses and remove other mode sections. |
+| `dedicated loopback listener required` | Use `127.0.0.1` for both addresses in the affected section. |
 | Config passes but startup fails | Check port ownership, working directory, file permissions and certificate names. |
 | Connection refused | Check that the gateway is running in the expected network namespace and that its port matches the client. |
 | Denied request | Match the audit event to the requested operation and check the local credential and upstream role. |

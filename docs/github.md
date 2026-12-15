@@ -5,6 +5,11 @@ a small set of GitHub API requests. Only the host knows the GitHub App signing
 key and installation tokens. No browser, OAuth callback, personal token,
 SSH agent or global Git configuration is required.
 
+In [version 2](README.md#resolve-host-secrets), move `listen` and `peer` under
+`github` and convert `key` and `client_token` to secret mappings. Keep
+`private_key` in its existing mapping format. Startup grant verification
+gates every listener in the file. Refresh reads the App key again.
+
 ## Try the offline fixture first
 
 Run `make test-github` on a Linux development worker with Go, Docker, OpenSSL,
@@ -53,7 +58,7 @@ store a secret with matching service and account attributes. The host needs
 secret-tool, AWS CLI v2 (SecretString) or gcloud (text secret) for the
 respective adapter, in /usr/local/bin, /usr/bin or /bin. Provision a
 noninteractive host identity with access only to that secret. Helpers have
-a ten-second deadline and a 64 KiB output limit. Only fake helpers have
+a ten-second deadline and a 64 KiB decoded secret limit. Only fake helpers have
 been tested. Restrict host configuration, executable directories and
 provider credentials to trusted operators.
 

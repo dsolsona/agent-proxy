@@ -139,7 +139,7 @@ func TestClients(t *testing.T) {
 		}
 		backend.ServeHTTP(w, r)
 	}))
-	run := clients(t, f.proxy.Listener.Addr().String(), filepath.Join(filepath.Dir(f.cfg.Cert), "ca"), f.cfg.ClientToken)
+	run := clients(t, f.proxy.Listener.Addr().String(), filepath.Join(filepath.Dir(f.cfg.Cert), "ca"), f.cfg.ClientToken.File)
 	t.Log(run(true, "git --version; gh --version"))
 	run(false, "ap git ls-remote https://github.com/demo/private.git")
 	run(true, "ap git clone https://github.com/demo/project.git")

@@ -34,7 +34,7 @@ func fixture(t *testing.T) (config.GitHub, *rsa.PublicKey) {
 	if err = os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return config.GitHub{AppID: 12, InstallationID: 34, PrivateKey: config.KeySource{File: path}, Repositories: []string{"demo/project"}, Permissions: map[string]string{"contents": "write", "issues": "read", "pull_requests": "write"}}, &k.PublicKey
+	return config.GitHub{AppID: 12, InstallationID: 34, PrivateKey: config.SecretSource{File: path}, Repositories: []string{"demo/project"}, Permissions: map[string]string{"contents": "write", "issues": "read", "pull_requests": "write"}}, &k.PublicKey
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -255,4 +255,34 @@ func TestRefreshSurvivesCanceledCaller(t *testing.T) {
 	if value, err := s.Token(t.Context()); err != nil || value != "renewed" || count.Load() != 1 {
 		t.Error("canceled caller interrupted shared refresh", err)
 	}
+}
+
+func TestDaemonStopsRefresh(t *testing.T) {
+	cfg, _ := fixture(t)
+	life, stop := context.WithCancel(t.Context())
+	defer stop()
+	entered := make(chan struct{})
+	tr := roundTrip(func(r *http.Request) (*http.Response, error) {
+		close(entered)
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	s := tokens{lifetime: life, cfg: cfg, tr: tr, now: time.Now}
+	done := make(chan error, 1)
+	go func() { _, err := s.Token(t.Context()); done <- err }()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh never started")
+	}
+	stop()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("refresh survived shutdown")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("blocked refresh")
+	}
+	s.wg.Wait()
 }
