@@ -240,3 +240,11 @@ live installation, real keyring, cloud secret, paid call or remote VM forward
 tested. Next repeat make test-github when changing Git or gh. Before any
 live trial obtain separate authorization for a disposable repository and
 least-privilege App. Do not merge the feature PR.
+
+## PR 2 review — bounded secret helpers
+
+The new stdout test retained 70,000 bytes before the fix. A named buffer
+prevents io.Copy from bypassing Write. The real subprocess test now accepts
+64 KiB and rejects overflow without retaining excess bytes. go test -race
+./internal/secrets, make check and git diff --check passed. No live providers.
+Next run make test-github with multiple distinct branch tips.

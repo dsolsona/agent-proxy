@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"go.yaml.in/yaml/v3"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -61,5 +62,17 @@ cat "${0%/*}/pem"
 	der, _ := x509.MarshalPKCS8PrivateKey(ec)
 	if _, err := parse(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})); err == nil {
 		t.Error("EC key accepted")
+	}
+}
+
+func TestHelperOutputLimit(t *testing.T) {
+	for _, size := range []string{"65536", "70000"} {
+		var out boundedOutput
+		cmd := exec.CommandContext(t.Context(), "head", "-c", size, "/dev/zero")
+		cmd.Stdout = &out
+		err := cmd.Run()
+		if size == "65536" && (err != nil || out.buf.Len() != maxKey) || size == "70000" && (err == nil || out.buf.Len() > maxKey) {
+			t.Errorf("size %s retained %d, err %v", size, out.buf.Len(), err)
+		}
 	}
 }

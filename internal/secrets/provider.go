@@ -14,13 +14,13 @@ import (
 	"agent-proxy/internal/config"
 )
 
-type boundedOutput struct{ bytes.Buffer }
+type boundedOutput struct{ buf bytes.Buffer }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > maxKey {
+	if b.buf.Len()+len(p) > maxKey {
 		return 0, invalid
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
 
 func provider(ctx context.Context, s config.KeySource, dirs ...string) (*rsa.PrivateKey, error) {
@@ -71,5 +71,5 @@ func provider(ctx context.Context, s config.KeySource, dirs ...string) (*rsa.Pri
 	if cmd.Run() != nil {
 		return nil, errors.New("github.private_key lookup failed via " + name)
 	}
-	return parse(out.Bytes())
+	return parse(out.buf.Bytes())
 }
