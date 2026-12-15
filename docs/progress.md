@@ -199,3 +199,11 @@ Tests cover 101 repositories, malicious pagination links, all-repository
 grant denial, startup refusal, TLS trust and hostname failures, timeout,
 authority and audit sanitization. Next document deployment and run final
 uncached checks. No real credentials used for these tests.
+
+## GitHub review — certificate provisioning
+
+The fixture now signs a separate leaf with a disposable CA and delivers only
+the public CA to clients. Reject CA leaves and incompatible server usage.
+Moved shared password parsing into intercept. go test -race ./internal/githubapp
+./internal/cloud ./cmd/ap, make test-github, make check and git diff --check
+passed. Next repeat the opt-in suites and document the isolated relay.

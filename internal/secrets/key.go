@@ -2,7 +2,6 @@
 package secrets
 
 import (
-	"agent-proxy/internal/config"
 	"bytes"
 	"context"
 	"crypto/rsa"
@@ -11,6 +10,8 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"agent-proxy/internal/config"
 )
 
 const maxKey = 64 << 10
@@ -40,6 +41,7 @@ func Key(ctx context.Context, s config.KeySource) (*rsa.PrivateKey, error) {
 	}
 	return parse(data)
 }
+
 func parse(data []byte) (*rsa.PrivateKey, error) {
 	if len(data) > maxKey || !bytes.HasPrefix(data, []byte("-----BEGIN ")) {
 		return nil, invalid

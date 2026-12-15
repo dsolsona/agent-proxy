@@ -1,7 +1,6 @@
 package githubapp
 
 import (
-	"agent-proxy/internal/config"
 	"context"
 	"io"
 	"net/http"
@@ -9,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agent-proxy/internal/config"
 )
 
 func TestGitRoute(t *testing.T) {
@@ -33,6 +34,7 @@ func TestGitRoute(t *testing.T) {
 		t.Error("wrong media type")
 	}
 }
+
 func TestStreaming(t *testing.T) {
 	const path = "https://github.com/demo/project/git-receive-pack"
 	entered := make(chan struct{})

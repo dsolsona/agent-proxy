@@ -1,19 +1,21 @@
 package githubapp
 
 import (
-	"agent-proxy/internal/config"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"agent-proxy/internal/config"
 )
 
 func graph(doc, vars string) string {
 	q, _ := json.Marshal(doc)
 	return fmt.Sprintf(`{"query":%s,"variables":%s}`, q, vars)
 }
+
 func TestAPI(t *testing.T) {
 	s := &tokens{cfg: config.GitHub{Repositories: []string{"demo/project"}, Permissions: map[string]string{"issues": "read", "pull_requests": "write"}}, pinned: map[string]identity{"R_1": {Name: "demo/project"}}}
 	check := func(path, body string, want bool) {
@@ -50,6 +52,7 @@ func TestAPI(t *testing.T) {
 	check("/graphql", graph(documents["create"], create), false)
 	check("/repos/demo/project/pulls", pr, false)
 }
+
 func TestResponses(t *testing.T) {
 	for _, status := range []int{302, 304, 403, 429} {
 		f := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

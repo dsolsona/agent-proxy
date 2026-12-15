@@ -1,7 +1,6 @@
 package githubapp
 
 import (
-	"agent-proxy/internal/config"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -19,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-proxy/internal/config"
 )
 
 func fixture(t *testing.T) (config.GitHub, *rsa.PublicKey) {
@@ -57,6 +58,7 @@ func checkJWT(t *testing.T, r *http.Request, key *rsa.PublicKey, now time.Time) 
 		t.Error("invalid App JWT")
 	}
 }
+
 func TestTokens(t *testing.T) {
 	cfg, key := fixture(t)
 	now := time.Now().UTC().Truncate(time.Second)

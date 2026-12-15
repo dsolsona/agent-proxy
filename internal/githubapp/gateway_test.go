@@ -1,7 +1,6 @@
 package githubapp
 
 import (
-	"agent-proxy/internal/config"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -15,21 +14,35 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-proxy/internal/config"
 )
 
 func certificate(t *testing.T, c *config.GitHub) tls.Certificate {
 	t.Helper()
 	d := t.TempDir()
-	c.Cert = d + "/ca"
+	c.Cert = d + "/server"
 	c.Key = d + "/key"
 	c.ClientToken = d + "/password"
-	if err := exec.Command("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=test", "-addext", "subjectAltName=DNS:github.com,DNS:api.github.com", "-keyout", c.Key, "-out", c.Cert).Run(); err != nil {
+	openssl := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("openssl", args...)
+		cmd.Dir = d
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=test-ca", "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", "ca.key", "-out", "ca")
+	openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", "/CN=test", "-keyout", "key", "-out", "csr")
+	if err := os.WriteFile(d+"/ext", []byte("subjectAltName=DNS:github.com,DNS:api.github.com\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	openssl("x509", "-req", "-in", "csr", "-CA", "ca", "-CAkey", "ca.key", "-CAcreateserial", "-days", "1", "-extfile", "ext", "-out", "server")
 	if err := os.WriteFile(c.ClientToken, []byte(strings.Repeat("ab", 32)), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +66,10 @@ func setup(t *testing.T, h http.Handler) *rig {
 	cfg, _ := fixture(t)
 	cert := certificate(t, &cfg)
 	f := &rig{cfg: cfg, roots: x509.NewCertPool()}
-	f.roots.AddCert(cert.Leaf)
+	ca, err := os.ReadFile(filepath.Join(filepath.Dir(cfg.Cert), "ca"))
+	if err != nil || !f.roots.AppendCertsFromPEM(ca) {
+		t.Fatal("test CA")
+	}
 	now := func() time.Time { return time.Now().Add(time.Duration(f.offset.Load())) }
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS.ServerName != r.Host || r.Header.Get("Cookie")+r.Header.Get("Proxy-Authorization")+r.Header.Get("X-Forwarded-For") != "" {
@@ -96,6 +112,7 @@ func setup(t *testing.T, h http.Handler) *rig {
 	t.Cleanup(f.proxy.Close)
 	return f
 }
+
 func (f *rig) client(auth bool, sni string) *http.Client {
 	u, _ := url.Parse(f.proxy.URL)
 	if auth {
@@ -103,6 +120,7 @@ func (f *rig) client(auth bool, sni string) *http.Client {
 	}
 	return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: &tls.Config{RootCAs: f.roots, ServerName: sni}}}
 }
+
 func TestBoundary(t *testing.T) {
 	f := setup(t, http.NotFoundHandler())
 	f.offset.Store(int64(time.Hour))
@@ -132,6 +150,7 @@ func TestBoundary(t *testing.T) {
 		t.Fatal("denial triggered upstream")
 	}
 }
+
 func TestFraming(t *testing.T) {
 	for _, headers := range []string{"Content-Length: 2\r\nTransfer-Encoding: chunked", "Content-Length: 0\r\nContent-Length: 0", " Transfer-Encoding: chunked", "X: " + strings.Repeat("a", 65536)} {
 		c := &readConn{Reader: bytes.NewReader([]byte("POST / HTTP/1.1\r\n" + headers + "\r\n\r\n"))}
@@ -177,6 +196,7 @@ func TestSanitizedResponses(t *testing.T) {
 		}
 	}
 }
+
 func TestUpstreamTLS(t *testing.T) {
 	bad := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unverified origin reached") }))
 	defer bad.Close()
@@ -197,6 +217,7 @@ func TestUpstreamTLS(t *testing.T) {
 		tr.CloseIdleConnections()
 	}
 }
+
 func TestStartupRefusal(t *testing.T) {
 	cfg, _ := fixture(t)
 	certificate(t, &cfg)

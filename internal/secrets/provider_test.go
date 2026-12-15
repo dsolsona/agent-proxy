@@ -1,7 +1,6 @@
 package secrets
 
 import (
-	"agent-proxy/internal/config"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -12,6 +11,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"agent-proxy/internal/config"
 )
 
 func TestProvider(t *testing.T) {

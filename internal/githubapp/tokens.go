@@ -2,8 +2,6 @@
 package githubapp
 
 import (
-	"agent-proxy/internal/config"
-	"agent-proxy/internal/secrets"
 	"bytes"
 	"context"
 	"crypto"
@@ -21,6 +19,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agent-proxy/internal/config"
+	"agent-proxy/internal/secrets"
 )
 
 type identity struct {
@@ -28,6 +29,7 @@ type identity struct {
 	Node string `json:"node_id"`
 	Name string `json:"full_name"`
 }
+
 type tokens struct {
 	cfg          config.GitHub
 	tr           http.RoundTripper
@@ -59,6 +61,7 @@ func (s *tokens) Token(ctx context.Context) (string, error) {
 	}
 	return s.value, nil
 }
+
 func (s *tokens) invalidate(v string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

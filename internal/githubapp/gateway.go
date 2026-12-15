@@ -1,13 +1,11 @@
 package githubapp
 
 import (
-	"agent-proxy/internal/cloud"
-	"agent-proxy/internal/config"
-	"agent-proxy/internal/intercept"
 	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"log"
@@ -17,6 +15,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"agent-proxy/internal/config"
+	"agent-proxy/internal/intercept"
 )
 
 type gateway struct {
@@ -30,6 +31,7 @@ func New(c config.Config, l *slog.Logger) (http.Handler, error) {
 	tr := &http.Transport{DialContext: intercept.Dial, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: time.Minute, IdleConnTimeout: time.Minute, MaxResponseHeaderBytes: 64 << 10, DisableCompression: true}
 	return newGateway(c, l, tr, time.Now)
 }
+
 func newGateway(c config.Config, l *slog.Logger, tr http.RoundTripper, now func() time.Time) (*gateway, error) {
 	cfg := *c.GitHub
 	cert, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key)
@@ -37,10 +39,14 @@ func newGateway(c config.Config, l *slog.Logger, tr http.RoundTripper, now func(
 		return nil, errors.New("invalid github certificate or key")
 	}
 	leaf := cert.Leaf
-	if len(leaf.DNSNames) != 2 || !slices.Contains(leaf.DNSNames, "github.com") || !slices.Contains(leaf.DNSNames, "api.github.com") || len(leaf.IPAddresses)+len(leaf.URIs)+len(leaf.EmailAddresses) != 0 || now().Before(leaf.NotBefore) || !now().Before(leaf.NotAfter) {
+	serverAuth := len(leaf.ExtKeyUsage) == 0 || slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) || slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny)
+	if !serverAuth || leaf.IsCA || len(leaf.DNSNames) != 2 ||
+		!slices.Contains(leaf.DNSNames, "github.com") || !slices.Contains(leaf.DNSNames, "api.github.com") ||
+		len(leaf.IPAddresses)+len(leaf.URIs)+len(leaf.EmailAddresses) != 0 ||
+		now().Before(leaf.NotBefore) || !now().Before(leaf.NotAfter) {
 		return nil, errors.New("github.cert requires valid github.com and api.github.com SANs")
 	}
-	pass, err := cloud.ClientPassword(cfg.ClientToken)
+	pass, err := intercept.ClientPassword(cfg.ClientToken)
 	if err != nil {
 		return nil, errors.New("invalid github.client_token")
 	}
@@ -50,6 +56,7 @@ func newGateway(c config.Config, l *slog.Logger, tr http.RoundTripper, now func(
 	}
 	return &gateway{intercept.Authorization(pass), cert, s, l.With("worker", c.Worker)}, nil
 }
+
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !intercept.Authenticate(w, r, g.auth) {
 		g.log.Warn("deny", "reason", "client")
@@ -135,6 +142,7 @@ func (c *oneConn) Accept() (net.Conn, error) {
 	c.accepted = true
 	return c, nil
 }
+
 func (c *oneConn) Close() error {
 	select {
 	case <-c.done:

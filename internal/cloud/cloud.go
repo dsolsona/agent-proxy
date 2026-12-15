@@ -4,16 +4,11 @@ package cloud
 import (
 	"bufio"
 	"context"
-
 	"crypto/tls"
-
-	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
-
 	"net/http"
-
 	"net/url"
 	"os"
 	"os/exec"
@@ -44,7 +39,7 @@ func New(c config.Cloud, log *slog.Logger) (http.Handler, error) {
 			return nil, errors.New("missing cloud certificate name")
 		}
 	}
-	password, err := ClientPassword(c.Password)
+	password, err := intercept.ClientPassword(c.Password)
 	if err != nil {
 		return nil, err
 	}
@@ -156,15 +151,4 @@ func credential(ctx context.Context, c config.Cloud) ([]byte, error) {
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.Stderr = io.Discard
 	return cmd.Output()
-}
-
-// ClientPassword reads the dedicated local CONNECT password shared with ap.
-func ClientPassword(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	password := strings.TrimSpace(string(data))
-	decoded, parseErr := hex.DecodeString(password)
-	if err != nil || parseErr != nil || len(decoded) != 32 {
-		return "", errors.New("cloud proxy password requires 32 hex-encoded bytes")
-	}
-	return password, nil
 }

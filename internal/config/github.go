@@ -62,6 +62,7 @@ func (k KeySource) Valid() bool {
 		return validPath(k.File)
 	}
 }
+
 func validPath(s string) bool { return strings.TrimSpace(s) != "" && !strings.ContainsRune(s, 0) }
 func (g *GitHub) validate() error {
 	if g.AppID <= 0 || g.InstallationID <= 0 || !g.PrivateKey.Valid() {

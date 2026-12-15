@@ -18,6 +18,7 @@ const maxJSON = 1 << 20
 func decode(b []byte, v any) bool {
 	return json.Unmarshal(b, v, json.RejectUnknownMembers(true)) == nil
 }
+
 func jsonBody(r *http.Request) []byte {
 	typ, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || typ != "application/json" || len(params) > 1 || len(params) == 1 && !strings.EqualFold(params["charset"], "utf-8") || r.ContentLength > maxJSON {
@@ -45,10 +46,12 @@ func branch(name string) bool {
 	}
 	return true
 }
+
 func positive(n string, max int) bool {
 	i, err := strconv.Atoi(n)
 	return err == nil && i > 0 && i <= max && strconv.Itoa(i) == n
 }
+
 func pagination(raw string) bool {
 	q, err := url.ParseQuery(raw)
 	if err != nil || strings.Contains(raw, "%") || strings.Count(raw, "&")+1 != len(q) {
@@ -73,6 +76,7 @@ func pagination(raw string) bool {
 	}
 	return true
 }
+
 func (s *tokens) apiRoute(r *http.Request) operation {
 	var deny operation
 	if r.URL.Path == "/graphql" && r.Method == "POST" && r.URL.RawQuery == "" {

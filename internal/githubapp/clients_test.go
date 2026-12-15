@@ -68,7 +68,19 @@ func clients(t *testing.T, addr, ca, password string) func(bool, string) string 
 		return strings.TrimSpace(string(out))
 	}
 	t.Cleanup(func() { exec.Command("docker", "rm", "-f", name).Run() })
-	docker(true, "run", "-d", "--rm", "--name", name, "--network", "none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "-v", dir+":/client:ro", "--tmpfs", "/tmp:mode=1777,exec", "-w", "/tmp", "-e", "HOME=/tmp", "-e", "PATH=/client:/usr/bin:/bin", "-e", "AP_CONFIG=/tmp/gh", "-e", "AP_CA=/client/ca", "-e", "AP_CLOUD_PASSWORD=/client/password", "-e", "AP_PROXY=http://127.0.0.1:3134", "-e", "NO_PROXY=*", "-e", "GIT_AUTHOR_NAME=Fixture", "-e", "GIT_AUTHOR_EMAIL=test@example.invalid", "-e", "GIT_COMMITTER_NAME=Fixture", "-e", "GIT_COMMITTER_EMAIL=test@example.invalid", image, "/usr/bin/socat", "TCP4-LISTEN:3134,bind=127.0.0.1,reuseaddr,fork", "UNIX-CONNECT:/client/socket")
+	docker(true, "run", "-d", "--rm", "--name", name, "--network", "none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "-v", dir+":/client:ro", "--tmpfs", "/tmp:mode=1777,exec", "-w", "/tmp",
+		"-e", "HOME=/tmp",
+		"-e", "PATH=/client:/usr/bin:/bin",
+		"-e", "AP_CONFIG=/tmp/gh",
+		"-e", "AP_CA=/client/ca",
+		"-e", "AP_CLOUD_PASSWORD=/client/password",
+		"-e", "AP_PROXY=http://127.0.0.1:3134",
+		"-e", "NO_PROXY=*",
+		"-e", "GIT_AUTHOR_NAME=Fixture",
+		"-e", "GIT_AUTHOR_EMAIL=test@example.invalid",
+		"-e", "GIT_COMMITTER_NAME=Fixture",
+		"-e", "GIT_COMMITTER_EMAIL=test@example.invalid",
+		image, "/usr/bin/socat", "TCP4-LISTEN:3134,bind=127.0.0.1,reuseaddr,fork", "UNIX-CONNECT:/client/socket")
 	return func(ok bool, script string) string {
 		t.Helper()
 		return docker(ok, "exec", name, "/bin/sh", "-ec", script)
@@ -118,7 +130,7 @@ func TestClients(t *testing.T) {
 		}
 		backend.ServeHTTP(w, r)
 	}))
-	run := clients(t, f.proxy.Listener.Addr().String(), f.cfg.Cert, f.cfg.ClientToken)
+	run := clients(t, f.proxy.Listener.Addr().String(), filepath.Join(filepath.Dir(f.cfg.Cert), "ca"), f.cfg.ClientToken)
 	t.Log(run(true, "git --version; gh --version"))
 	run(false, "ap git ls-remote https://github.com/demo/private.git")
 	run(true, "ap git clone https://github.com/demo/project.git")

@@ -2,32 +2,37 @@
 package intercept
 
 import (
-	"agent-proxy/internal/config"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
+	"strings"
 	"time"
+
+	"agent-proxy/internal/config"
 )
 
 func Authorization(password string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte("ap:"+password))
 }
+
 func Authenticate(w http.ResponseWriter, r *http.Request, authorization string) bool {
 	headers := r.Header.Values("Proxy-Authorization")
 	if len(headers) != 1 || subtle.ConstantTimeCompare([]byte(headers[0]), []byte(authorization)) != 1 {
-
 		w.Header().Set("Proxy-Authenticate", `Basic realm="agent-proxy"`)
 		w.WriteHeader(http.StatusProxyAuthRequired)
 		return false
 	}
 	return true
 }
+
 func Accept(w http.ResponseWriter, name string, cert *tls.Certificate) *tls.Conn {
 	raw, b, err := http.NewResponseController(w).Hijack()
 	if err != nil {
@@ -47,12 +52,12 @@ func Accept(w http.ResponseWriter, name string, cert *tls.Certificate) *tls.Conn
 		return cert, nil
 	}})
 	if conn.Handshake() != nil {
-
 		raw.Close()
 		return nil
 	}
 	return conn
 }
+
 func Dial(ctx context.Context, _, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil || port != "443" {
@@ -70,4 +75,15 @@ func Dial(ctx context.Context, _, addr string) (net.Conn, error) {
 		}
 	}
 	return new(net.Dialer).DialContext(ctx, "tcp4", netip.AddrPortFrom(ips[0].Unmap(), 443).String())
+}
+
+// ClientPassword reads the dedicated local CONNECT password shared with ap.
+func ClientPassword(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	password := strings.TrimSpace(string(data))
+	decoded, parseErr := hex.DecodeString(password)
+	if err != nil || parseErr != nil || len(decoded) != 32 {
+		return "", errors.New("proxy password requires 32 hex-encoded bytes")
+	}
+	return password, nil
 }

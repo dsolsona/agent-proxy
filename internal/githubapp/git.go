@@ -1,10 +1,11 @@
 package githubapp
 
 import (
-	"agent-proxy/internal/config"
 	"net/http"
 	"slices"
 	"strings"
+
+	"agent-proxy/internal/config"
 )
 
 type operation struct{ repo, kind string }

@@ -1,7 +1,6 @@
 package secrets
 
 import (
-	"agent-proxy/internal/config"
 	"bytes"
 	"context"
 	"crypto/rsa"
@@ -11,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"agent-proxy/internal/config"
 )
 
 type boundedOutput struct{ bytes.Buffer }

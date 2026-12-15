@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"agent-proxy/internal/cloud"
+	"agent-proxy/internal/intercept"
 )
 
 func main() {
@@ -35,7 +35,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "AP_PROXY must be http://127.0.0.1:PORT")
 		os.Exit(2)
 	}
-	password, err := cloud.ClientPassword(os.Getenv("AP_CLOUD_PASSWORD"))
+	password, err := intercept.ClientPassword(os.Getenv("AP_CLOUD_PASSWORD"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

@@ -1,13 +1,14 @@
 package secrets
 
 import (
-	"agent-proxy/internal/config"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
 	"os"
 	"testing"
+
+	"agent-proxy/internal/config"
 )
 
 func TestKey(t *testing.T) {
