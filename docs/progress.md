@@ -137,3 +137,13 @@ Verified one concurrent mint, renewal, invalidation, failed refresh backoff,
 identity remap, owner, permission and expiry denials. Pin numeric and node
 IDs from installation metadata. Startup wiring and live validation remain.
 Next run go test -race ./internal/cloud ./internal/githubapp ./cmd/ap.
+
+## GitHub D — interception and launchers
+
+Both fake children initially exited 2. go test -race ./internal/cloud
+./internal/githubapp ./cmd/ap, make test-cloud, make check and git diff
+--check passed. Shared password authentication, TLS/SNI handshake and public
+IPv4 dialing. Verified startup against injected TLS installation endpoints,
+rejected framing, client auth, SNI and unknown host, and no refresh for
+denials. GitHub data operations still deny pending route implementation.
+Next run make test-github with git http-backend.

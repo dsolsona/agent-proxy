@@ -18,6 +18,7 @@ import (
 	"agent-proxy/internal/cloud"
 	"agent-proxy/internal/config"
 	"agent-proxy/internal/database"
+	"agent-proxy/internal/githubapp"
 	"agent-proxy/internal/kube"
 	"agent-proxy/internal/mcp"
 	"agent-proxy/internal/proxy"
@@ -59,13 +60,16 @@ func run(args []string, logger *slog.Logger) error {
 	if args[0] == "kubeconfig" {
 		return kube.Write(os.Stdout, cfg)
 	}
-	if cfg.GitHub != nil {
-		return errors.New("github serving unavailable")
-	}
 	server := http.Server{
 		Addr: cfg.Listen.String(), Handler: proxy.New(cfg, logger),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 60 * time.Second,
 		MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
+	}
+	if cfg.GitHub != nil {
+		server.Handler, err = githubapp.New(cfg, logger)
+		if err != nil {
+			return err
+		}
 	}
 	if cfg.MCP != nil {
 		server.Handler, err = mcp.New(cfg, logger)

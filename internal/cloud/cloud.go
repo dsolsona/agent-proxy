@@ -4,16 +4,16 @@ package cloud
 import (
 	"bufio"
 	"context"
-	"crypto/subtle"
+
 	"crypto/tls"
-	"encoding/base64"
+
 	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
-	"net"
+
 	"net/http"
-	"net/netip"
+
 	"net/url"
 	"os"
 	"os/exec"
@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"agent-proxy/internal/config"
+	"agent-proxy/internal/intercept"
 )
 
 var services = []string{"compute.googleapis.com", "storage.googleapis.com", "cloudresourcemanager.googleapis.com", "servicenetworking.googleapis.com"}
@@ -47,35 +48,13 @@ func New(c config.Cloud, log *slog.Logger) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	auth := "Basic " + base64.StdEncoding.EncodeToString([]byte("ap:"+password))
-	return &gateway{authorization: auth, cert: cert, credentials: c, transport: &http.Transport{DialContext: dial, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: time.Minute, IdleConnTimeout: time.Minute}, log: log}, nil
-}
-
-func dial(ctx context.Context, _, addr string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil || port != "443" {
-		return nil, errors.New("invalid endpoint")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", host+".")
-	if err != nil || len(ips) == 0 {
-		return nil, errors.New("lookup failed")
-	}
-	for _, ip := range ips {
-		if !(config.Policy{}).Public(ip.Unmap()) {
-			return nil, errors.New("address denied")
-		}
-	}
-	return new(net.Dialer).DialContext(ctx, "tcp4", netip.AddrPortFrom(ips[0].Unmap(), 443).String())
+	auth := intercept.Authorization(password)
+	return &gateway{authorization: auth, cert: cert, credentials: c, transport: &http.Transport{DialContext: intercept.Dial, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: time.Minute, IdleConnTimeout: time.Minute}, log: log}, nil
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	headers := r.Header.Values("Proxy-Authorization")
-	if len(headers) != 1 || subtle.ConstantTimeCompare([]byte(headers[0]), []byte(g.authorization)) != 1 {
+	if !intercept.Authenticate(w, r, g.authorization) {
 		g.log.Warn("deny", "reason", "client")
-		w.Header().Set("Proxy-Authenticate", `Basic realm="agent-proxy"`)
-		w.WriteHeader(http.StatusProxyAuthRequired)
 		return
 	}
 	for _, name := range services {
@@ -89,23 +68,8 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *gateway) tunnel(w http.ResponseWriter, r *http.Request, name string) {
-	raw, b, err := http.NewResponseController(w).Hijack()
-	if err != nil {
-		return
-	}
-	defer raw.Close()
-	raw.SetDeadline(time.Now().Add(15 * time.Second))
-	if b.Reader.Buffered() != 0 {
-		return
-	}
-	io.WriteString(raw, "HTTP/1.1 200 OK\r\n\r\n")
-	conn := tls.Server(raw, &tls.Config{GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
-		if h.ServerName != name {
-			return nil, errors.New("unexpected SNI")
-		}
-		return &g.cert, nil
-	}})
-	if conn.Handshake() != nil {
+	conn := intercept.Accept(w, name, &g.cert)
+	if conn == nil {
 		g.log.Warn("deny")
 		return
 	}
@@ -117,7 +81,7 @@ func (g *gateway) tunnel(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 	limit.N = 1 << 60
-	raw.SetDeadline(time.Now().Add(time.Hour))
+	conn.SetDeadline(time.Now().Add(time.Hour))
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 	defer cancel()
 	status := g.forward(ctx, conn, req, name)
