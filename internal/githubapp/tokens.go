@@ -1,0 +1,186 @@
+// Package githubapp mediates Git and gh for a single GitHub App installation.
+package githubapp
+
+import (
+	"agent-proxy/internal/config"
+	"agent-proxy/internal/secrets"
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type identity struct {
+	ID   int64  `json:"id"`
+	Node string `json:"node_id"`
+	Name string `json:"full_name"`
+}
+type tokens struct {
+	cfg          config.GitHub
+	tr           http.RoundTripper
+	now          func() time.Time
+	mu           sync.Mutex
+	pinned       map[string]identity
+	value        string
+	renew, retry time.Time
+	lastErr      error
+}
+
+func (s *tokens) Token(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if now.Before(s.retry) {
+		return "", s.lastErr
+	}
+	if s.value != "" && now.Before(s.renew) {
+		return s.value, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	s.value = ""
+	if err := s.refresh(ctx, now); err != nil {
+		s.lastErr = err
+		s.retry = s.now().Add(30 * time.Second)
+		return "", err
+	}
+	return s.value, nil
+}
+func (s *tokens) invalidate(v string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.value == v {
+		s.value = ""
+		s.lastErr = errors.New("github installation token rejected")
+		s.retry = s.now().Add(5 * time.Second)
+	}
+}
+
+func sign(key *rsa.PrivateKey, id int64, now time.Time) (string, error) {
+	enc := base64.RawURLEncoding.EncodeToString
+	claims := fmt.Sprintf(`{"iss":"%d","iat":%d,"exp":%d}`, id, now.Unix()-60, now.Unix()+540)
+	data := enc([]byte(`{"alg":"RS256","typ":"JWT"}`)) + "." + enc([]byte(claims))
+	hash := sha256.Sum256([]byte(data))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, hash[:])
+	if err != nil {
+		return "", errors.New("github.private_key signing failed")
+	}
+	return data + "." + enc(sig), nil
+}
+
+const apiOrigin = "https://api.github.com"
+
+func (s *tokens) request(ctx context.Context, path, auth string, body []byte, result any) error {
+	method, status, field := "GET", 200, "repositories"
+	if body != nil {
+		method, status, field = "POST", 201, "installation_id, permissions or repositories"
+	}
+	r, err := http.NewRequestWithContext(ctx, method, apiOrigin+path, bytes.NewReader(body))
+	if err != nil {
+		return errors.New("invalid installation request")
+	}
+	r.Header.Set("Authorization", "Bearer "+auth)
+	r.Header.Set("Accept", "application/vnd.github+json")
+	r.Header.Set("Content-Type", "application/json")
+	resp, err := s.tr.RoundTrip(r)
+	if err != nil {
+		return fmt.Errorf("github %s verification unavailable", field)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != status {
+		return fmt.Errorf("github %s verification failed (HTTP %d)", field, resp.StatusCode)
+	}
+	const maxResponse = 4 << 20
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if err != nil || len(b) > maxResponse || json.Unmarshal(b, result) != nil {
+		return fmt.Errorf("invalid github %s response", field)
+	}
+	return nil
+}
+
+func (s *tokens) refresh(ctx context.Context, now time.Time) error {
+	key, err := secrets.Key(ctx, s.cfg.PrivateKey)
+	if err != nil {
+		return err
+	}
+	jwt, err := sign(key, s.cfg.AppID, now)
+	if err != nil {
+		return err
+	}
+	var names []string
+	wanted := map[string]bool{}
+	for _, repo := range s.cfg.Repositories {
+		_, name, _ := strings.Cut(repo, "/")
+		names = append(names, name)
+		wanted[repo] = true
+	}
+	body, err := json.Marshal(map[string]any{"repositories": names, "permissions": s.cfg.Permissions})
+	if err != nil {
+		return errors.New("invalid github grant")
+	}
+	var grant struct {
+		Token       string            `json:"token"`
+		Expires     time.Time         `json:"expires_at"`
+		Permissions map[string]string `json:"permissions"`
+	}
+	path := "/app/installations/" + strconv.FormatInt(s.cfg.InstallationID, 10) + "/access_tokens"
+	if err := s.request(ctx, path, jwt, body, &grant); err != nil {
+		return err
+	}
+	if grant.Permissions["metadata"] == "read" {
+		delete(grant.Permissions, "metadata")
+	}
+	if !maps.Equal(grant.Permissions, s.cfg.Permissions) {
+		return errors.New("github.permissions grant mismatch")
+	}
+	renew := grant.Expires.Add(-5 * time.Minute)
+	if grant.Token == "" || strings.ContainsAny(grant.Token, " \r\n\t") || !renew.After(now) {
+		return errors.New("invalid github installation token or expiry")
+	}
+	ids := map[string]identity{}
+	numbers := map[int64]bool{}
+	mismatch := errors.New("github.repositories grant or identity mismatch")
+	for page := 1; page <= 5 && len(wanted) > 0; page++ {
+		var list struct {
+			Total int        `json:"total_count"`
+			Repos []identity `json:"repositories"`
+		}
+		if err := s.request(ctx, "/installation/repositories?per_page=100&page="+strconv.Itoa(page), grant.Token, nil, &list); err != nil {
+			return err
+		}
+		if list.Total != len(names) || len(list.Repos) != min(100, len(wanted)) {
+			return mismatch
+		}
+		for _, id := range list.Repos {
+			id.Name = strings.ToLower(id.Name)
+			if !wanted[id.Name] || id.ID <= 0 || numbers[id.ID] || id.Node == "" || ids[id.Node].ID != 0 {
+				return mismatch
+			}
+			delete(wanted, id.Name)
+			numbers[id.ID] = true
+			ids[id.Node] = id
+		}
+	}
+	if len(wanted) != 0 || s.pinned != nil && !maps.Equal(ids, s.pinned) || !renew.After(s.now()) {
+		return mismatch
+	}
+	if s.pinned == nil {
+		s.pinned = ids
+	}
+	s.value = grant.Token
+	s.renew = renew
+	return nil
+}

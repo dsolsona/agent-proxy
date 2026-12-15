@@ -127,3 +127,13 @@ Key. go test ./internal/config ./internal/secrets, make check and git diff
 generated PKCS#1 and PKCS#8 keys. Require RSA >=2048 bits. Provider references
 validate offline but helpers and serve fail closed pending implementation.
 Next run go test -race ./internal/githubapp for grant validation.
+
+## GitHub C — installation grants
+
+The new token test failed before tokens existed. go test -race
+./internal/githubapp, make check and git diff --check passed. The fake checks
+RS256, timestamps, issuer, short names, explicit grants and candidate auth.
+Verified one concurrent mint, renewal, invalidation, failed refresh backoff,
+identity remap, owner, permission and expiry denials. Pin numeric and node
+IDs from installation metadata. Startup wiring and live validation remain.
+Next run go test -race ./internal/cloud ./internal/githubapp ./cmd/ap.
