@@ -147,3 +147,110 @@ type readConn struct {
 }
 
 func (c *readConn) Read(b []byte) (int, error) { return c.Reader.Read(b) }
+
+func TestSanitizedResponses(t *testing.T) {
+	f := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", "fixture-token-1")
+		w.Header().Set("Link", `<https://api.github.com/repos/other/project/issues?page=2>; rel="next"`)
+		io.WriteString(w, `{"errors":[{"message":"private-diagnostic"}],"token":"fixture-token-1"}`)
+	}))
+	for _, path := range []string{"/repos/demo/project/issues", "/graphql"} {
+		method, body := "GET", ""
+		if path == "/graphql" {
+			method = "POST"
+			body = graph(documents["issue"], `{"owner":"demo","repo":"project","number":1}`)
+		}
+		r, _ := http.NewRequest(method, "https://api.github.com"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		for _, key := range []string{"Cookie", "X-Forwarded-For", "Authorization", "Proxy-Authorization"} {
+			r.Header.Set(key, "guest-secret")
+		}
+		resp, err := f.client(true, "").Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 502 || strings.Contains(string(b), "private") || strings.Contains(string(b), "fixture-token") || resp.Header.Get("ETag")+resp.Header.Get("Link") != "" {
+			t.Error("sensitive response")
+		}
+	}
+}
+func TestUpstreamTLS(t *testing.T) {
+	bad := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unverified origin reached") }))
+	defer bad.Close()
+	for _, trust := range []bool{true, false} {
+		roots := x509.NewCertPool()
+		if trust {
+			roots.AddCert(bad.Certificate())
+		}
+		tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "tcp", bad.Listener.Addr().String())
+		}}
+		for _, host := range []string{"github.com", "api.github.com"} {
+			r, _ := http.NewRequest("GET", "https://"+host, nil)
+			if _, err := tr.RoundTrip(r); err == nil {
+				t.Fatal("accepted TLS")
+			}
+		}
+		tr.CloseIdleConnections()
+	}
+}
+func TestStartupRefusal(t *testing.T) {
+	cfg, _ := fixture(t)
+	certificate(t, &cfg)
+	tr := roundTrip(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		w.WriteHeader(422)
+		io.WriteString(w, "sensitive")
+		return w.Result(), nil
+	})
+	if h, err := newGateway(config.Config{GitHub: &cfg}, slog.Default(), tr, time.Now); h != nil || err == nil || !strings.Contains(err.Error(), "422") || strings.Contains(err.Error(), "sensitive") {
+		t.Fatal("refused grant")
+	}
+}
+
+func TestAuditAndTimeout(t *testing.T) {
+	cfg, _ := fixture(t)
+	var logs bytes.Buffer
+	tr := roundTrip(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, fmt.Errorf("private-network-error")
+	})
+	g := gateway{source: &tokens{cfg: cfg, tr: tr, now: time.Now, value: "test-credential", renew: time.Now().Add(time.Hour)}, log: slog.New(slog.NewJSONHandler(&logs, nil))}
+	for host, path := range map[string]string{"github.com": "/demo/project.git/info/refs?service=git-upload-pack", "api.github.com": "/repos/demo/project"} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		r := httptest.NewRequestWithContext(ctx, "GET", path, nil)
+		r.Host = host
+		r.Header.Set("Cookie", "private-cookie")
+		w := httptest.NewRecorder()
+		g.forward(w, r, host)
+		cancel()
+		if w.Code != 502 {
+			t.Fatal(w.Code)
+		}
+		for _, word := range []string{"test-credential", "private-network-error", "private-cookie", path, "service="} {
+			if strings.Contains(logs.String()+w.Body.String(), word) {
+				t.Fatal("audit leak")
+			}
+		}
+		for _, change := range []func(*http.Request){
+			func(r *http.Request) { r.Host = "other.invalid" },
+			func(r *http.Request) { r.Host = host + ":444" },
+			func(r *http.Request) { r.RequestURI = "https://" + host + path },
+			func(r *http.Request) { r.Header.Set("Upgrade", "websocket") },
+			func(r *http.Request) { r.Header.Set("X-HTTP-Method-Override", "DELETE") },
+			func(r *http.Request) { r.Method = "CONNECT" },
+		} {
+			req := httptest.NewRequest("GET", path, nil)
+			req.Host = host
+			change(req)
+			w := httptest.NewRecorder()
+			g.forward(w, req, host)
+			if w.Code != 403 {
+				t.Fatal("invalid target")
+			}
+		}
+	}
+}

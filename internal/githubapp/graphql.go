@@ -133,6 +133,11 @@ func (s *tokens) graphql(r *http.Request) operation {
 			return deny
 		}
 	}
+	for _, ch := range v.Owner + v.Repo {
+		if ch > 127 {
+			return deny
+		}
+	}
 	repo := strings.ToLower(v.Owner + "/" + v.Repo)
 	if !slices.Contains(s.cfg.Repositories, repo) {
 		return deny

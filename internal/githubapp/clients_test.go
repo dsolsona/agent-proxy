@@ -145,6 +145,9 @@ func TestClients(t *testing.T) {
 	if bare("rev-parse", "topic") != sha || f.mints.Load() != 2 {
 		t.Fatal("renewed push")
 	}
+	if strings.Contains(local("ap git config --list"), strings.Repeat("ab", 32)) {
+		t.Fatal("local proxy password exposed in Git config")
+	}
 	if local("ap git remote get-url origin") != "https://github.com/demo/project.git" {
 		t.Fatal("remote changed")
 	}

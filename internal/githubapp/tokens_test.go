@@ -152,3 +152,55 @@ func TestTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestGrantPagination(t *testing.T) {
+	cfg, _ := fixture(t)
+	cfg.Repositories = nil
+	var repos []identity
+	for i := 1; i <= 101; i++ {
+		name := fmt.Sprintf("demo/repo%d", i)
+		cfg.Repositories = append(cfg.Repositories, name)
+		repos = append(repos, identity{int64(i), fmt.Sprintf("R_%d", i), name})
+	}
+	now := time.Now()
+	for _, mode := range []string{"ok", "duplicate", "excess", "enterprise", "wrong-owner"} {
+		tr := roundTrip(func(r *http.Request) (*http.Response, error) {
+			w := httptest.NewRecorder()
+			if r.Method == "POST" {
+				selection := "selected"
+				if mode == "enterprise" {
+					selection = "all"
+				}
+				w.WriteHeader(201)
+				fmt.Fprintf(w, `{"token":"synthetic","expires_at":%q,"repository_selection":%q,"permissions":{"contents":"write","issues":"read","pull_requests":"write"}}`, now.Add(time.Hour).Format(time.RFC3339), selection)
+			} else {
+				w.Header().Set("Link", `<https://other.invalid/>; rel="next"`)
+				var page []identity
+				switch r.URL.String() {
+				case apiOrigin + "/installation/repositories?per_page=100&page=1":
+					page = repos[:100]
+				case apiOrigin + "/installation/repositories?per_page=100&page=2":
+					page = []identity{repos[100]}
+					switch mode {
+					case "duplicate":
+						page = repos[:1]
+					case "excess":
+						page = append(page, repos[0])
+					case "wrong-owner":
+						page[0].Name = "other/repo101"
+					}
+				default:
+					t.Fatal("untrusted pagination target")
+				}
+				if err := json.MarshalWrite(w, map[string]any{"total_count": 101, "repositories": page}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return w.Result(), nil
+		})
+		s := &tokens{cfg: cfg, tr: tr, now: func() time.Time { return now }}
+		if _, err := s.Token(t.Context()); (err == nil) != (mode == "ok") {
+			t.Error(mode, err)
+		}
+	}
+}

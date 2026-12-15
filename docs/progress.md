@@ -186,3 +186,16 @@ go test -race ./internal/secrets, make check and git diff --check passed
 with generated PEM from fake aws and gcloud executables. Host identities,
 actual providers and cloud permissions remain unverified. Next review the
 trust boundaries, then go test -race -count=1 ./... and make test-github.
+
+## GitHub review — credential exposure and failure paths
+
+A new git config --list check exposed the proxy password in process-scoped
+http.proxy. Removed that entry and verified HTTPS_PROXY alone works for the
+full isolated matrix. A synthetic API diagnostic also reached the client
+before response checks. Bound successful API responses to 16 MiB, reject
+token echoes and GraphQL errors, and keep Git streaming. make test-github,
+go test -race ./internal/githubapp, make check and git diff --check passed.
+Tests cover 101 repositories, malicious pagination links, all-repository
+grant denial, startup refusal, TLS trust and hostname failures, timeout,
+authority and audit sanitization. Next document deployment and run final
+uncached checks. No real credentials used for these tests.

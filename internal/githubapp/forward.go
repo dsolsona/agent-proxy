@@ -1,6 +1,9 @@
 package githubapp
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/url"
@@ -10,6 +13,9 @@ import (
 
 func validRequest(r *http.Request, host string) bool {
 	if r.Host != host && r.Host != host+":443" || r.Proto != "HTTP/1.1" || !strings.HasPrefix(r.RequestURI, "/") || r.URL.IsAbs() || r.URL.Host != "" || r.URL.User != nil || r.URL.RawPath != "" || r.URL.Path != r.URL.EscapedPath() || r.URL.ForceQuery || len(r.Trailer) != 0 {
+		return false
+	}
+	if v := r.Header.Get("Git-Protocol"); v != "" && v != "version=2" && v != "version=1" && v != "version=0" {
 		return false
 	}
 	if r.Method == "GET" && (r.ContentLength != 0 || len(r.TransferEncoding) > 0) {
@@ -96,14 +102,31 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 		http.Error(w, "GitHub rejected request", status)
 		return
 	}
-	if host == "api.github.com" {
+	var body io.Reader = resp.Body
+	if host == "api.github.com" && status != 304 {
+		// GraphQL may return diagnostics with HTTP 200. Check the entire bounded
+		// API response before committing any client-visible bytes.
+		const maxResult = 16 << 20
+		b, err := io.ReadAll(io.LimitReader(resp.Body, maxResult+1))
+		var envelope struct {
+			Errors jsontext.Value `json:"errors"`
+			Data   jsontext.Value `json:"data"`
+		}
+		badGraph := r.URL.Path == "/graphql" && (json.Unmarshal(b, &envelope) != nil || len(envelope.Errors) != 0 || envelope.Data.Kind() != '{')
+		if err != nil || len(b) > maxResult || bytes.Contains(b, []byte(token)) || badGraph || !jsontext.Value(b).IsValid() {
+			status, reason = 502, "api_response"
+			http.Error(w, "GitHub API response unavailable", status)
+			return
+		}
+		body = bytes.NewReader(b)
+		w.Header().Set("Content-Type", "application/json")
 		if links := safeLinks(r, resp.Header.Get("Link")); links != "" {
 			w.Header().Set("Link", links)
 		}
 	}
 	decision, reason = "allow", "ok"
 	w.WriteHeader(status)
-	if _, err = io.Copy(w, resp.Body); err != nil {
+	if _, err = io.Copy(w, body); err != nil {
 		reason = "stream"
 		panic(http.ErrAbortHandler)
 	}

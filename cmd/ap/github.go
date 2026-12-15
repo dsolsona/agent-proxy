@@ -23,7 +23,7 @@ func githubSettings(addr, password string) map[string]string {
 		"SSL_CERT_FILE": ca, "SSL_CERT_DIR": "/dev/null", "GIT_SSL_CAINFO": ca, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https",
 		"https_proxy": proxy, "HTTPS_PROXY": proxy, "http_proxy": proxy, "HTTP_PROXY": proxy, "no_proxy": "", "NO_PROXY": "",
 	}
-	options := [][2]string{{"http.proxy", proxy}, {"http.sslVerify", "true"}, {"http.followRedirects", "false"}, {"credential.helper", ""}, {"http.extraHeader", ""}, {"http.version", "HTTP/1.1"}, {"http.proxyAuthMethod", "basic"}}
+	options := [][2]string{{"http.sslVerify", "true"}, {"http.followRedirects", "false"}, {"credential.helper", ""}, {"http.extraHeader", ""}, {"http.version", "HTTP/1.1"}, {"http.proxyAuthMethod", "basic"}}
 	env["GIT_CONFIG_COUNT"] = strconv.Itoa(len(options))
 	for i, opt := range options {
 		env["GIT_CONFIG_KEY_"+strconv.Itoa(i)] = opt[0]

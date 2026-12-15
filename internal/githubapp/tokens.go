@@ -132,6 +132,7 @@ func (s *tokens) refresh(ctx context.Context, now time.Time) error {
 		return errors.New("invalid github grant")
 	}
 	var grant struct {
+		Selection   string            `json:"repository_selection"`
 		Token       string            `json:"token"`
 		Expires     time.Time         `json:"expires_at"`
 		Permissions map[string]string `json:"permissions"`
@@ -139,6 +140,9 @@ func (s *tokens) refresh(ctx context.Context, now time.Time) error {
 	path := "/app/installations/" + strconv.FormatInt(s.cfg.InstallationID, 10) + "/access_tokens"
 	if err := s.request(ctx, path, jwt, body, &grant); err != nil {
 		return err
+	}
+	if grant.Selection != "" && grant.Selection != "selected" {
+		return errors.New("github.repositories requires a selected repository grant")
 	}
 	if grant.Permissions["metadata"] == "read" {
 		delete(grant.Permissions, "metadata")
