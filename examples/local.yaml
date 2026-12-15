@@ -1,0 +1,12 @@
+version: 1
+worker: local
+listen: 127.0.0.1:3128
+peer: 127.0.0.1
+http:
+  mode: allowlist
+  ports: [80, 443]
+  allow:
+    - example.com
+    - proxy.golang.org
+    - github.com
+    - "*.githubusercontent.com"

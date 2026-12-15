@@ -1,0 +1,42 @@
+package config
+
+import (
+	"net/netip"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestStrictConfig(t *testing.T) {
+	data, err := os.ReadFile("../../examples/local.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := string(data)
+	if _, err := Read(strings.NewReader(input)); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range [][2]string{{"version: 1", "version: 2"}, {"ports:", "prot: "}, {"80,", "0,"}, {"127.0.0.1", "0.0.0.0"}, {"allowlist", "allow_all"}, {"example.com", "*example.com"}, {"worker:", "worker: x\nworker:"}, {"worker:", "---\nworker:"}} {
+		if _, err := Read(strings.NewReader(strings.Replace(input, change[0], change[1], 1))); err == nil {
+			t.Errorf("accepted %v", change)
+		}
+	}
+}
+
+func TestPolicy(t *testing.T) {
+	p := Policy{Mode: "allowlist", Ports: []uint16{443}, Allow: []string{"*.example.org"}, Deny: []string{"bad.example.org"}, Block: []netip.Prefix{netip.MustParsePrefix("8.8.8.0/24")}}
+	for name, ok := range map[string]bool{"a.b.example.org": true, "bad.example.org": false, "example.org": false, "fakeexample.org": false, ".example.org": false} {
+		if p.Allows(name, 443) != ok || p.Allows(name, 22) {
+			t.Error(name)
+		}
+	}
+	p.Mode = "denylist"
+	if !p.Allows("other.org", 443) || p.Allows("bad.example.org", 443) {
+		t.Fatal("denylist")
+	}
+	for _, s := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "8.8.8.8", "::ffff:127.0.0.1", "::1", "224.0.0.1", "240.0.0.1"} {
+		if p.Public(netip.MustParseAddr(s)) {
+			t.Error(s)
+		}
+	}
+}
