@@ -5,6 +5,7 @@ peer: 127.0.0.1
 postgres:
   control: .local/control
   password: .local/client-password
+  # Reserve one port per resource. Use explicit resource ports across policy edits.
   first: 15432
   last: 15439
   resources:

@@ -123,30 +123,19 @@ func (m *Manager) open(name string) *binding {
 		return b
 	}
 	r := m.policy.Resources[name]
-	lo, hi := int(m.policy.First), int(m.policy.Last)
-	reserved := map[int]bool{int(m.listen.Port()): true}
-	for _, other := range m.policy.Resources {
-		reserved[int(other.Port)] = true
+	if r.Port == 0 {
+		return nil
 	}
-	if r.Port != 0 {
-		lo, hi = int(r.Port), int(r.Port)
+	ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(int(r.Port)))
+	if err != nil {
+		return nil
 	}
-	for port := lo; port <= hi; port++ {
-		if r.Port == 0 && reserved[port] {
-			continue
-		}
-		ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
-		if err != nil {
-			continue
-		}
-		b := &binding{Listener: ln, sessions: make(map[net.Conn]context.CancelFunc)}
-		m.active[name] = b
-		m.schedule(name, b)
-		m.log.Info("open", "resource", name)
-		m.wg.Go(func() { m.accept(name, b) })
-		return b
-	}
-	return nil
+	b := &binding{Listener: ln, sessions: make(map[net.Conn]context.CancelFunc)}
+	m.active[name] = b
+	m.schedule(name, b)
+	m.log.Info("open", "resource", name)
+	m.wg.Go(func() { m.accept(name, b) })
+	return b
 }
 
 func (m *Manager) schedule(name string, b *binding) {

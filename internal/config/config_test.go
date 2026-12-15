@@ -83,3 +83,31 @@ func TestMCP(t *testing.T) {
 		}
 	}
 }
+
+func TestReservedPostgresPorts(t *testing.T) {
+	data, err := os.ReadFile("../../examples/postgres.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := string(data)
+	_, resource, _ := strings.Cut(base, "    staging:")
+	input := base + "    reporting:" + resource
+	for _, bad := range []string{
+		strings.Replace(input, "15439", "15432", 1),
+		strings.Replace(base, "secret: .local/upstream", "env: PGPASSWORD", 1),
+		strings.Replace(base, "secret: .local/upstream", "env: BAD NAME", 1),
+	} {
+		if _, err := Read(strings.NewReader(bad)); err == nil {
+			t.Error("accepted unusable policy")
+		}
+	}
+	for range 10 {
+		cfg, err := Read(strings.NewReader(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Postgres.Resources["reporting"].Port != 15432 || cfg.Postgres.Resources["staging"].Port != 15433 {
+			t.Fatal("missing stable assignment")
+		}
+	}
+}

@@ -57,6 +57,18 @@ HTTP forwarding, CONNECT relay and denial tests. No worker public curl smoke.
 `docker ps -a`, `kind get clusters` and `ps -C agent-proxy` showed no remaining
 containers, clusters or gateway processes. Docker build caches remain local.
 
+## Review fixes — PostgreSQL
+
+Baseline b23ac95 passed make check. The new checks first failed on missing
+port reservations, invalid env names and dropped startup settings. The checker
+now assigns stable ports for an unchanged policy and rejects PG-prefixed
+secret names. make check, git diff --check and make test-postgres passed
+with file and environment secrets, LATIN1 and application name propagation,
+unsupported encoding denial, and stale reconnect denial. The fixture uses
+tmpfs and removes its own container. The three pre-existing dangling volumes
+were unchanged and ownership is unverified. Next run make test-cloud with
+mandatory client authentication and conditional response checks.
+
 ## Next action
 
 Repeat the standalone acceptance suite from the repository root with guest Docker

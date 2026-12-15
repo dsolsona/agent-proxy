@@ -10,36 +10,54 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"agent-proxy/internal/config"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
 
-func authenticate(b *pgproto3.Backend, r config.Resource, password string) bool {
+func authenticate(b *pgproto3.Backend, r config.Resource, password string) map[string]string {
 	b.SetMaxBodyLen(8192)
 	msg, err := b.ReceiveStartupMessage()
 	start, ok := msg.(*pgproto3.StartupMessage)
 	if err != nil || !ok || start.ProtocolVersion != pgproto3.ProtocolVersion30 || start.Parameters["user"] != r.Role || start.Parameters["database"] != r.Database {
-		return false
+		return nil
 	}
-	for key := range start.Parameters {
+	params := make(map[string]string)
+	for key, value := range start.Parameters {
 		switch key {
-		case "user", "database", "application_name", "client_encoding":
+		case "user", "database":
+		case "application_name":
+			if len(value) > 63 || !utf8.ValidString(value) || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+				return nil
+			}
+			params[key] = value
+		case "client_encoding":
+			switch strings.ToUpper(value) {
+			case "UTF8", "UTF-8", "LATIN1":
+				params[key] = value
+			default:
+				return nil
+			}
 		default:
-			return false
+			return nil
 		}
 	}
 	b.Send(&pgproto3.AuthenticationCleartextPassword{})
 	if b.Flush() != nil {
-		return false
+		return nil
 	}
 	msg, err = b.Receive()
 	pass, ok := msg.(*pgproto3.PasswordMessage)
-	return err == nil && ok && subtle.ConstantTimeCompare([]byte(pass.Password), []byte(password)) == 1
+	if err != nil || !ok || subtle.ConstantTimeCompare([]byte(pass.Password), []byte(password)) != 1 {
+		return nil
+	}
+	return params
 }
 
-func upstream(ctx context.Context, r config.Resource) *pgconn.HijackedConn {
+func upstream(ctx context.Context, r config.Resource, params map[string]string) *pgconn.HijackedConn {
 	secret := os.Getenv(r.Env)
 	if r.Secret != "" {
 		secret = read(r.Secret)
@@ -61,6 +79,7 @@ func upstream(ctx context.Context, r config.Resource) *pgconn.HijackedConn {
 	}
 	c.Host = r.Server.Addr().String()
 	c.Port = r.Server.Port()
+	c.RuntimeParams = params
 	c.User = r.Role
 	c.Database = r.Database
 	c.Password = secret
@@ -93,12 +112,13 @@ func (m *Manager) session(ctx context.Context, client net.Conn, name string) {
 	r := m.policy.Resources[name]
 	client.SetDeadline(time.Now().Add(20 * time.Second))
 	b := pgproto3.NewBackend(client, client)
-	if !authenticate(b, r, m.password) {
+	params := authenticate(b, r, m.password)
+	if params == nil {
 		m.log.Warn("deny", "resource", name)
 		return
 	}
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
-	raw := upstream(setup, r)
+	raw := upstream(setup, r, params)
 	cancel()
 	if raw == nil {
 		m.log.Warn("upstream unavailable", "resource", name)

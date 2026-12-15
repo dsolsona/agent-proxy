@@ -22,7 +22,7 @@ func TestLifecycle(t *testing.T) {
 	}
 	port := uint16(ln.Addr().(*net.TCPAddr).Port)
 	ln.Close()
-	p := &config.Postgres{Control: d + "/control", Password: d + "/password", First: 17000, Last: 17050, Idle: 150 * time.Millisecond, Resources: map[string]config.Resource{"one": {}, "fixed": {Port: port, Always: true}}}
+	p := &config.Postgres{Control: d + "/control", Password: d + "/password", First: 17000, Last: 17050, Idle: 150 * time.Millisecond, Resources: map[string]config.Resource{"one": {Port: 17000}, "two": {Port: 17001}, "fixed": {Port: port, Always: true}}}
 	c := config.Config{Listen: netip.MustParseAddrPort("127.0.0.1:3132"), Postgres: p}
 	for _, file := range []string{p.Control, p.Password} {
 		if err := os.WriteFile(file, []byte(strings.Repeat(file, 3)), 0600); err != nil {
@@ -76,6 +76,14 @@ func TestLifecycle(t *testing.T) {
 	if request("connections", 200) != "fixed "+ln.Addr().String() {
 		t.Fatal("always-on expired")
 	}
+	if request("connect/two", 200) == first {
+		t.Fatal("expired port reassigned")
+	}
+	request("disconnect/two", 200)
+	if request("connect/one", 200) != first {
+		t.Fatal("port changed")
+	}
+	request("disconnect/one", 200)
 	request("disconnect", 200)
 	request("disconnect", 409)
 	request("connect/one", 200)

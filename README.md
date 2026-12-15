@@ -183,7 +183,16 @@ until PostgreSQL detects the disconnect. Set server-side statement limits.
 pgx handles verified TLS and upstream authentication. Set the exact IPv4
 certificate SAN. Run the host without PG-prefixed environment variables.
 The host reads `secret` on each authenticated session or accepts `env: DB_PASSWORD`
-instead. Set `port` per resource or allocate from `first` through `last`.
+instead. The checker rejects PG-prefixed secret names. The gateway forwards
+printable application names up to 63 bytes and accepts UTF8, UTF-8 and LATIN1
+client encodings. Other startup options and encodings are rejected.
+
+Set `port` explicitly for stable endpoints across policy edits. Otherwise the
+checker assigns one port per resource in sorted name order from `first` through
+`last`, skipping configured ports and the control port. These assignments
+survive disconnect, expiry and restart with an unchanged policy. A busy port
+fails closed. When changing assignments, stop reconnecting clients and rotate
+the local password before restarting the gateway.
 `always: true` opens on startup and exempts a listener from expiry until
 explicit disconnect. Otherwise `idle` defaults to 15m after the last socket
 closes. Bare disconnect requires exactly one listener. The database role
