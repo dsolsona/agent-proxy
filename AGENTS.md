@@ -58,3 +58,8 @@ experience and keep upstream credentials on the host.
 - Authenticate local gcloud CONNECT with a dedicated proxy password and
   kubectl with a pinned client certificate. Preserve credential-free
   kubeconfig output. Keep fixture caches and database storage disposable.
+
+- Run `make test-github` with local Linux Docker, Git, gh, OpenSSL and socat.
+  Keep the client network disabled and mount only the test relay and client
+  files. Never use the worker login in tests. Review every GraphQL document
+  and its variables when changing gh versions. Keep live App checks opt-in.

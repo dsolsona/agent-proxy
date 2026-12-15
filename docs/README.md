@@ -5,8 +5,8 @@
 ## Run a gateway
 
 Run commands from the repository root. `make build` produces two programs.
-The operator runs `bin/agent-proxy`. The client uses `bin/ap` for gcloud and
-database control. Other clients connect with their usual tools.
+The operator runs `bin/agent-proxy`. The client uses `bin/ap` for gcloud, Git, gh
+and database control. Other clients connect with their usual tools.
 
 Start by copying the closest [example](../examples/) into a private directory.
 For the HTTP example the complete sequence is
@@ -44,6 +44,7 @@ Add one mode section at the top level. The examples use these ports.
 | [kube](kubernetes.md) | 3131 | Generated kubeconfig, client key pair and gateway certificate | Service account, cluster CA and gateway key |
 | [postgres](postgresql.md) | 3132 | ap, control token and local database password | Upstream password and database CA |
 | [mcp](mcp.md) | 3133 | Endpoint and local bearer token | Tool assignments and backend access |
+| [github](github.md) | 3134 | ap, public CA and local CONNECT password | App signing key, installation tokens and TLS key |
 
 ## Decide where to run it
 

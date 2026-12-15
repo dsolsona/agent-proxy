@@ -3,7 +3,7 @@
 Give AI agents access to your infrastructure without giving them your upstream credentials.
 
 Run a local gateway with a YAML policy. Let an agent use curl, gcloud, kubectl,
-psql or an MCP client. Keep the cloud token, Kubernetes service account and
+psql, Git, gh or an MCP client. Keep the cloud token, Kubernetes service account and
 database password on the gateway. The agent still needs a way to authenticate
 locally, and it can exercise the permissions you delegate.
 
@@ -45,6 +45,7 @@ client setup and troubleshooting.
 | Give kubectl a dedicated cluster role | [Kubernetes](docs/kubernetes.md) | [kube.yaml](examples/kube.yaml) |
 | Open and close named database listeners | [PostgreSQL](docs/postgresql.md) | [postgres.yaml](examples/postgres.yaml) |
 | Expose selected tools from local servers | [MCP](docs/mcp.md) | [mcp.yaml](examples/mcp.yaml) |
+| Use Git and selected gh commands | [GitHub App (experimental)](docs/github.md) | [github.yaml](examples/github.yaml) |
 
 ## Using it with agents
 

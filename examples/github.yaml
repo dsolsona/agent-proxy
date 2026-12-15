@@ -1,0 +1,18 @@
+version: 1
+worker: coding
+listen: 127.0.0.1:3134
+peer: 127.0.0.1
+github:
+  cert: .local/github-server.pem
+  key: .local/github-server.key
+  client_token: .local/github-client
+  app_id: 123456
+  installation_id: 789012
+  private_key:
+    file: .local/github-app.pem
+  repositories:
+    - dsolsona/agent-proxy
+  permissions:
+    contents: write
+    pull_requests: write
+    issues: read

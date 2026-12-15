@@ -19,6 +19,7 @@ fixtures may pull images and download packages. Prefer a disposable environment.
 | `make test-kube` | Docker, kind, kubectl, curl and OpenSSL | Disposable cluster, discovery, RBAC, watch and exec |
 | `make test-postgres` | Docker, OpenSSL and psql | TLS database, listener lifecycle and role checks |
 | `make test-mcp` | Docker | SDK discovery and calls across two backends |
+| `make test-github` | [Linux fixture prerequisites](github.md#try-the-offline-fixture-first) | Git smart HTTPS, issues and pull requests against synthetic services |
 
 ## Optional Firecracker worker with microvm-helper
 

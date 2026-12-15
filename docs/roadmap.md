@@ -28,7 +28,13 @@ example and limitations are documented. Keep changes local.
 5. **MCP.** Aggregate assigned servers, namespace tools and check both listing
    and direct invocation. Deny other methods by default. Test pagination and
    direct calls to unlisted tools.
-6. **Later.** AWS single-port interception with service and region validation
+6. **GitHub App (experimental).** A dedicated loopback gateway validates one
+   installation grant before startup and on refresh. Isolated Git and gh
+   fixture checks cover pushes across renewal and repository-scoped PR creation.
+   See [setup and limits](github.md). Live App, provider and additional gh
+   version checks remain separate opt-in work. Require explicit approval for
+   a disposable live repository and least-privilege App.
+7. **Later.** AWS single-port interception with service and region validation
    before SigV4, MySQL, time-limited approvals and richer policy as needed.
 
 The ap wrapper configures stock clients and preserves streams, signals and

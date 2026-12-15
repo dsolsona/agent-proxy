@@ -89,15 +89,15 @@ See README for provisioning and rotation. No private keys are embedded.
 
 ## Operator documentation and client skill
 
-The [operator guide](README.md) covers the five modes on published main.
+The [operator guide](README.md) covers all six modes.
 [Agent setup](agents.md) installs the optional shared client skill. The
 documentation branch passed make check, local link and shell syntax checks,
 certificate generation, skill validation and both installs in a temporary
 home. Native skill discovery in fresh Codex and Claude Code sessions remains
 unverified. Try the listener-listing prompt in the agent guide with an
-assigned control token. Add the GitHub guide to the mode table when merged.
+assigned control token.
 
-## Next action
+## Previous worker verification sequence
 
 Repeat the standalone acceptance suite from the repository root with guest Docker
 and the CLI versions above. Run sequentially to avoid port collisions.
@@ -110,4 +110,218 @@ git diff --check && git status -sb
 Local priority checks complete. No live accounts, external clusters, paid
 services or laptop changes. Do not run make smoke for local-only work because
 it contacts example.com. Future live cloud validation needs explicit permission
-and an isolated least-privilege identity. No publishing authorized.
+and an isolated least-privilege identity. Publication of the GitHub feature branch and PR only is authorized.
+
+## GitHub A — client discovery
+
+Started at origin/main 2883b45 including bd5ef4d and f245a45. Baseline make
+check and pinned guidelines ran on Go 1.27.5. The missing test-github target
+failed first. make test-github now packages Git 2.43.0 and gh 2.45.0 with
+local libraries in an unprivileged offline Linux container. Without launchers
+the write and API commands fail. make check and git diff --check passed.
+
+A disposable TLS CONNECT probe with HTTPS_PROXY, SSL_CERT_FILE and placeholder
+GH_TOKEN saw GET api.github.com /repos/{owner}/{repo} and POST /graphql for
+IssueList, IssueByNumber, PullRequestList and PullRequestByNumber. Explicit
+PR creation used RepositoryInfo (including parent and default branch),
+PullRequestForBranch and PullRequestCreate. No viewer lookup. Documents
+recorded without variables. The probe was for discovery only. Full Git CGI,
+authenticated denials and write assertions follow with the gateway.
+Next run go test ./internal/config ./internal/secrets.
+
+## GitHub B — offline policy and RSA files
+
+The example initially failed with unknown github and the key test lacked
+Key. go test ./internal/config ./internal/secrets, make check and git diff
+--check passed with absent example credentials, negative policy tests and
+generated PKCS#1 and PKCS#8 keys. Require RSA >=2048 bits. Provider references
+validate offline but helpers and serve fail closed pending implementation.
+Next run go test -race ./internal/githubapp for grant validation.
+
+## GitHub C — installation grants
+
+The new token test failed before tokens existed. go test -race
+./internal/githubapp, make check and git diff --check passed. The fake checks
+RS256, timestamps, issuer, short names, explicit grants and candidate auth.
+Verified one concurrent mint, renewal, invalidation, failed refresh backoff,
+identity remap, owner, permission and expiry denials. Pin numeric and node
+IDs from installation metadata. Startup wiring and live validation remain.
+Next run go test -race ./internal/cloud ./internal/githubapp ./cmd/ap.
+
+## GitHub D — interception and launchers
+
+Both fake children initially exited 2. go test -race ./internal/cloud
+./internal/githubapp ./cmd/ap, make test-cloud, make check and git diff
+--check passed. Shared password authentication, TLS/SNI handshake and public
+IPv4 dialing. Verified startup against injected TLS installation endpoints,
+rejected framing, client auth, SNI and unknown host, and no refresh for
+denials. GitHub data operations still deny pending route implementation.
+Next run make test-github with git http-backend.
+
+## GitHub E — smart HTTPS
+
+Clone initially failed with exit 128. make test-github passed with a temporary
+bare repo, git http-backend and isolated Git 2.43.0. Verified clone, ls-remote,
+fetch, fast-forward pull, local status/diff/commit, a 2 MiB random push and
+second push after renewal against both remote SHAs. go test -race
+./internal/githubapp, make check and git diff --check passed including
+Continue, cancellation, read-only policy, path denial and 401 without replay.
+CGI buffers chunked input only on the fixture side. Next add the gh matrix
+to make test-github. No public upstream contacted.
+
+## GitHub F — repository API and gh
+
+API route tests first failed without apiRoute. make test-github passed with
+gh 2.45.0 for REST metadata, two pages of issues, a denied issue, issue and
+PR list/view and explicit PR creation. Verified head, base, node, title and
+body. Denied unlisted repositories and user API before forwarding. The
+gateway removes parent selection from the reviewed RepositoryInfo lookup.
+go test -race ./internal/githubapp, make check and git diff --check passed,
+including changed documents, duplicate fields, foreign nodes, pagination,
+redirects, 304 and throttling. No live App or GitHub validation. Next run
+go test -race ./internal/secrets for platform and cloud providers.
+
+## GitHub B follow-up — Secret Service
+
+Missing provider test failed before implementation. go test -race
+./internal/secrets, make check and git diff --check passed with a disposable
+secret-tool executable, generated RSA PEM, missing executable, oversized
+output, diagnostic redaction and non-RSA denial. Linux Secret Service only.
+No real keyring accessed. Next test fake AWS and GCP secret CLIs.
+
+## GitHub B follow-up — managed secrets
+
+Fake AWS lookup failed as unavailable before adding the CLI adapters.
+go test -race ./internal/secrets, make check and git diff --check passed
+with generated PEM from fake aws and gcloud executables. Host identities,
+actual providers and cloud permissions remain unverified. Next review the
+trust boundaries, then go test -race -count=1 ./... and make test-github.
+
+## GitHub review — credential exposure and failure paths
+
+A new git config --list check exposed the proxy password in process-scoped
+http.proxy. Removed that entry and verified HTTPS_PROXY alone works for the
+full isolated matrix. A synthetic API diagnostic also reached the client
+before response checks. Bound successful API responses to 16 MiB, reject
+token echoes and GraphQL errors, and keep Git streaming. make test-github,
+go test -race ./internal/githubapp, make check and git diff --check passed.
+Tests cover 101 repositories, malicious pagination links, all-repository
+grant denial, startup refusal, TLS trust and hostname failures, timeout,
+authority and audit sanitization. Next document deployment and run final
+uncached checks. No real credentials used for these tests.
+
+## GitHub review — certificate provisioning
+
+The fixture now signs a separate leaf with a disposable CA and delivers only
+the public CA to clients. Reject CA leaves and incompatible server usage.
+Moved shared password parsing into intercept. go test -race ./internal/githubapp
+./internal/cloud ./cmd/ap, make test-github, make check and git diff --check
+passed. Next repeat the opt-in suites and document the isolated relay.
+
+## GitHub final verification
+
+Branch codex/github-app-gateway starts at 2883b45. Go 1.27.5, Git 2.43.0,
+gh 2.45.0 and Docker 29.10.2 on Linux. Passed the following in order.
+
+```sh
+make check
+go test -race -count=1 ./...
+make test-github
+make test-cloud
+make test-kube
+(umask 022; make test-postgres)
+make test-mcp
+git diff --check origin/main
+```
+
+The first PostgreSQL container exited under the worker's umask 077. The
+retry and full sequence passed with 022 scoped to the existing disposable
+fixture. Docker, kind and process checks found no remaining containers,
+clusters or gateway processes. Local image and build caches remain.
+The full branch whitespace check caught a trailing space in clients.sh.
+After its removal make check, make test-github and the branch diff check
+passed again. The documented CSR and signing commands generated a disposable
+leaf that openssl verify accepted for both DNS names.
+
+The [operator guide](github.md) covers the tested network-disabled container
+relay, permissions, secret ownership and unsupported operations. The worker
+login is reserved for authorized branch and PR publication. No public smoke,
+live installation, real keyring, cloud secret, paid call or remote VM forward
+tested. Next repeat make test-github when changing Git or gh. Before any
+live trial obtain separate authorization for a disposable repository and
+least-privilege App. Do not merge the feature PR.
+
+## PR 2 review — bounded secret helpers
+
+The new stdout test retained 70,000 bytes before the fix. A named buffer
+prevents io.Copy from bypassing Write. The real subprocess test now accepts
+64 KiB and rejects overflow without retaining excess bytes. go test -race
+./internal/secrets, make check and git diff --check passed. No live providers.
+Next run make test-github with multiple distinct branch tips.
+
+## PR 2 review — Git compression
+
+The expanded 60-tip fixture failed clone with exit 128 and the gzip unit
+test received 403. Allow one gzip encoding on authorized upload-pack POSTs
+only, with no decompression in the gateway. The CGI backend observed gzip.
+go test -race ./internal/githubapp -run RequestEncoding, make test-github,
+make check and git diff --check passed. Next exercise numeric REST links.
+
+## PR 2 review — numeric REST pagination
+
+Both issue and pull numeric links failed the new test. Resolve them against
+the pinned ID and exact collection, then return only validated name-based
+links. Wrong repositories, collections, origins and invalid queries are
+discarded. go test -race ./internal/githubapp -run CanonicalPagination,
+make test-github with a numeric next link, make check and git diff --check
+passed. Next verify the gh detail queries against stricter fake responses.
+
+## PR 2 review — current GraphQL fields and fixture fidelity
+
+Both detail documents failed the new selection test and stock gh issue view
+failed against a fixture rejecting projectCards. After exact authorization,
+omit the retired selections from the reviewed outbound queries. The fixture
+checks separate expected documents for all rewritten queries and returns
+operation-specific results. go test -race ./internal/githubapp -run
+'DetailDocuments|TestAPI', make test-github, make check and git diff --check
+passed. Live schema and permissions remain unverified. Next exercise the
+production TLS transport and canceled refresh callers.
+
+## PR 2 review — refresh lifetime
+
+Canceling the first caller originally returned a transport error and
+blocked the next client. The gateway now owns one bounded refresh while
+each client can cancel its own wait. Failure backoff still applies to real
+grant failures. Five race runs of RefreshSurvives, TestTokens and
+GrantPagination, make check and git diff --check passed. Next exercise
+the production transport with local TLS fixtures.
+
+## PR 2 review — TLS coverage
+
+The previous negative test built its own transport. The local grant and
+data fixtures now use the production factory, replacing only socket dialing
+and trusted roots. Both upstream hostnames produce the intended certificate
+errors for a trusted wrong name and an unknown issuer with a correct name.
+go test -race ./internal/githubapp -run 'UpstreamTLS|Boundary', make check
+and git diff --check passed. Next rerun the baseline and opt-in suites.
+
+## PR 2 review — final verification
+
+All seven review findings have regression coverage on codex/github-app-gateway.
+make check and go test -race -count=1 ./... passed. The following opt-in
+checks passed sequentially with disposable fixtures.
+
+```sh
+make test-github
+make test-cloud
+make test-kube
+(umask 022; make test-postgres)
+make test-mcp
+git diff --check origin/main
+```
+
+Git 2.43.0 and gh 2.45.0 passed the expanded matrix. PostgreSQL used the
+same process-local fixture mask as before. No live App, provider identities,
+public smoke or real repository writes were used for testing. Next repeat
+make test-github before changing the reviewed client documents or Git
+transport. A live App trial still requires separate authorization.
