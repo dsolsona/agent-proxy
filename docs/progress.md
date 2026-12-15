@@ -87,7 +87,7 @@ including for admin and watch commands. make check and git diff --check passed.
 Existing cloud and Kubernetes configs require the new local credentials.
 See README for provisioning and rotation. No private keys are embedded.
 
-## Next action
+## Previous worker verification sequence
 
 Repeat the standalone acceptance suite from the repository root with guest Docker
 and the CLI versions above. Run sequentially to avoid port collisions.
@@ -207,3 +207,36 @@ the public CA to clients. Reject CA leaves and incompatible server usage.
 Moved shared password parsing into intercept. go test -race ./internal/githubapp
 ./internal/cloud ./cmd/ap, make test-github, make check and git diff --check
 passed. Next repeat the opt-in suites and document the isolated relay.
+
+## GitHub final verification
+
+Branch codex/github-app-gateway starts at 2883b45. Go 1.27.5, Git 2.43.0,
+gh 2.45.0 and Docker 29.10.2 on Linux. Passed the following in order.
+
+```sh
+make check
+go test -race -count=1 ./...
+make test-github
+make test-cloud
+make test-kube
+(umask 022; make test-postgres)
+make test-mcp
+git diff --check origin/main
+```
+
+The first PostgreSQL container exited under the worker's umask 077. The
+retry and full sequence passed with 022 scoped to the existing disposable
+fixture. Docker, kind and process checks found no remaining containers,
+clusters or gateway processes. Local image and build caches remain.
+The full branch whitespace check caught a trailing space in clients.sh.
+After its removal make check, make test-github and the branch diff check
+passed again. The documented CSR and signing commands generated a disposable
+leaf that openssl verify accepted for both DNS names.
+
+The [operator guide](github.md) covers the tested network-disabled container
+relay, permissions, secret ownership and unsupported operations. The worker
+login is reserved for authorized branch and PR publication. No public smoke,
+live installation, real keyring, cloud secret, paid call or remote VM forward
+tested. Next repeat make test-github when changing Git or gh. Before any
+live trial obtain separate authorization for a disposable repository and
+least-privilege App. Do not merge the feature PR.

@@ -2,10 +2,10 @@
 
 A standalone local gateway for AI agents. Each process has one YAML policy
 and a primary listener. Choose ordinary HTTP/CONNECT, scoped gcloud, Kubernetes,
-PostgreSQL control or MCP. The gateway runs in the foreground with JSON
+PostgreSQL control, MCP or GitHub App. The gateway runs in the foreground with JSON
 decision logs on stderr. PostgreSQL control also manages local data ports.
 
-**Status** — Development preview. All five modes have local checks. Cloud
+**Status** — Development preview. All six modes have local checks. Cloud
 tests use synthetic identities and fake services. Read the
 [handoff](docs/progress.md) for evidence and [roadmap](docs/roadmap.md) for scope.
 
@@ -252,3 +252,13 @@ Each call rechecks the exact assignment and the backend catalog. For example,
 pages per backend and returns 32 names per page. Listings are rebuilt per
 request and can change between pages. Treat tool descriptions and results
 as untrusted. Argument validation and tool effects belong to the backend.
+
+### GitHub App (experimental)
+
+Run `make test-github` with Linux Docker, Git, gh, socat and OpenSSL for
+offline HTTPS clone, fetch, pull, push, issue and PR checks. The gateway
+owns the App key and short-lived installation tokens. Clients receive a
+dedicated public CA and revocable local CONNECT password. Use
+[the setup guide](docs/github.md) and [example policy](examples/github.yaml)
+for the supported Git and gh commands, isolated client relay and limitations.
+Live GitHub and real secret providers remain unverified.
