@@ -67,32 +67,23 @@ func (c Config) validate() error {
 	}
 	p := c.HTTP
 	if c.Cloud != nil || c.Kube != nil || c.Postgres != nil || c.MCP != nil || c.GitHub != nil {
-		if c.Listen.Addr().String() != "127.0.0.1" || c.Peer != local || p.Mode != "" || p.Ports != nil || p.Allow != nil || p.Deny != nil || p.Block != nil {
+		if c.Listen.Addr().String() != "127.0.0.1" || c.Peer != local {
 			return errors.New("dedicated loopback listener required")
 		}
 		if c.GitHub != nil {
-			if c.Cloud != nil || c.Kube != nil || c.Postgres != nil || c.MCP != nil {
-				return errors.New("multiple listeners")
-			}
 			return c.GitHub.validate()
 		}
 		if c.MCP != nil {
-			if c.Cloud != nil || c.Kube != nil || c.Postgres != nil {
-				return errors.New("multiple listeners")
-			}
 			return c.MCP.validate(c.Listen)
 		}
 		if db := c.Postgres; db != nil {
-			if c.Cloud != nil || c.Kube != nil {
-				return errors.New("multiple listeners")
-			}
 			return db.validate(c.Listen)
 		}
 		if k := c.Kube; k != nil {
-			if !validPath(k.Cert) || !k.Key.Valid() || !validPath(k.Client) || k.Cert == k.Client || k.Cert == k.Key.File || k.Key.File == k.Client {
+			if !validPath(k.Cert) || !k.Key.Valid() || !validPath(k.Client) || sameSource(SecretSource{File: k.Cert}, SecretSource{File: k.Client}) {
 				return errors.New("kube requires distinct gateway cert, key and client certificate")
 			}
-			if c.Cloud != nil || !Name(k.Context) || !validPath(k.CA) || !k.Token.Valid() || !Endpoint(k.Server) || k.Server == c.Listen {
+			if !Name(k.Context) || !validPath(k.CA) || !k.Token.Valid() || !Endpoint(k.Server) || k.Server == c.Listen {
 				return errors.New("invalid dedicated kube context")
 			}
 			return nil

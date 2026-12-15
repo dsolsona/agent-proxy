@@ -70,8 +70,10 @@ bin/agent-proxy serve -config .local/config.yaml
 ```
 
 Keep client endpoints unchanged. Never copy the combined file to a client.
-Omit unused sections entirely. Null values, aliases, merge keys, mixed schemas
-and duplicate fields fail validation. Reserve all assigned PostgreSQL ports,
+Omit unused sections entirely. Null values, merge keys, mixed schemas,
+fractional numbers and duplicate fields fail validation. V2 also rejects
+aliases and requires string values for `file` and `env`. V1 still accepts
+aliases and empty unused token or database password alternatives. Reserve all assigned PostgreSQL ports,
 including idle ones. No configured backend may point to a daemon endpoint.
 Client secrets must use distinct sources from each other and from host keys
 and credentials. Keep public listener certificates and client pins separate

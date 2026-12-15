@@ -466,3 +466,15 @@ and v2 exact PostgreSQL file passwords have separate coverage. Uncached
 race tests for secrets, kube, database, githubapp and cloud, make check
 and git diff --check passed. No real keyring or provider was used.
 Next run strict schema and v1 compatibility regressions.
+
+## PR 3 self-review — schema boundaries
+
+Reproduced silent fractional version, port and App ID truncation, a binary
+YAML field name bypassing the v1 scalar conversion, an empty extra HTTP
+mode, a boolean environment name, an empty v2 refresh alongside a token,
+and a normalized kube certificate collision. Legacy empty unused alternatives
+and aliases failed to load. The strict decoders now read the original bytes
+with separate v1 field types before common validation. These regressions,
+uncached race tests for config and cmd/agent-proxy, make check and
+git diff --check passed. Null and merge keys remain intentionally unsupported.
+Next exercise client disconnects, data-port peers and six-mode operation.

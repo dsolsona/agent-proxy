@@ -56,7 +56,14 @@ func validPath(s string) bool { return strings.TrimSpace(s) != "" && !strings.Co
 // Count keys before decoding so an empty second source cannot be ignored.
 func (s *SecretSource) UnmarshalYAML(n *yaml.Node) error {
 	type raw SecretSource
-	if n.Kind != yaml.MappingNode || len(n.Content) != 2 || strict(n, (*raw)(s)) != nil || !s.Valid() {
+	if n.Kind != yaml.MappingNode || len(n.Content) != 2 {
+		return invalidYAML
+	}
+	if key := n.Content[0].Value; (key == "env" || key == "file") && n.Content[1].ShortTag() != "!!str" {
+		return invalidYAML
+	}
+	data, err := yaml.Marshal(n)
+	if err != nil || strict(data, (*raw)(s)) != nil || !s.Valid() {
 		return invalidYAML
 	}
 	return nil

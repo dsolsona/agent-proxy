@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net/netip"
@@ -26,33 +27,57 @@ type daemon struct {
 	GitHub   *section[GitHub]
 }
 
+var invalidYAML = errors.New("invalid configuration structure")
+
+func strict(data []byte, v any) error {
+	d := yaml.NewDecoder(bytes.NewReader(data))
+	d.KnownFields(true)
+	if d.Decode(v) != nil {
+		return invalidYAML
+	}
+	return nil
+}
+
 // ReadDaemon checks a single document without opening sockets or secrets.
+// Decode the original bytes both times so YAML re-encoding cannot change
+// the schema or the values. Never include decoder diagnostics in errors.
 func ReadDaemon(r io.Reader) ([]Config, error) {
-	root, err := document(r)
-	if err != nil || !explicit(root) {
+	var data bytes.Buffer
+	d := yaml.NewDecoder(io.TeeReader(r, &data))
+	var doc yaml.Node
+	if d.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode || d.Decode(new(yaml.Node)) != io.EOF {
 		return nil, invalidYAML
 	}
-	var header struct{ Version int }
-	if root.Decode(&header) != nil {
+	root := doc.Content[0]
+	versionNode := field(root, "version")
+	var schema int
+	if versionNode == nil || versionNode.ShortTag() != "!!int" || versionNode.Decode(&schema) != nil || !explicit(root, schema == 1) {
 		return nil, invalidYAML
 	}
 	var modes []Config
-	switch header.Version {
+	switch schema {
 	case 1:
-		c, err := legacy(root)
+		var v legacyConfig
+		if err := strict(data.Bytes(), &v); err != nil {
+			return nil, err
+		}
+		c, err := v.mode()
 		if err != nil {
 			return nil, err
 		}
 		modes = []Config{c}
 	case 2:
 		var d daemon
-		if err := strict(root, &d); err != nil {
+		if err := strict(data.Bytes(), &d); err != nil {
 			return nil, err
 		}
 		if s := d.HTTP; s != nil {
 			modes = append(modes, Config{Listen: s.Listen, Peer: s.Peer, HTTP: s.Settings})
 		}
 		if s := d.Cloud; s != nil {
+			if s.Settings.Refresh == "" && field(field(root, "cloud"), "refresh") != nil {
+				return nil, invalidYAML
+			}
 			modes = append(modes, Config{Listen: s.Listen, Peer: s.Peer, Cloud: &s.Settings})
 		}
 		if s := d.Kube; s != nil {
@@ -72,12 +97,14 @@ func ReadDaemon(r io.Reader) ([]Config, error) {
 		}
 		for i := range modes {
 			modes[i].Version, modes[i].Worker = d.Version, d.Worker
-			if err := modes[i].validate(); err != nil {
-				return nil, err
-			}
 		}
 	default:
 		return nil, errors.New("expected version 1 or 2")
+	}
+	for _, c := range modes {
+		if err := c.validate(); err != nil {
+			return nil, err
+		}
 	}
 	if err := conflicts(modes); err != nil {
 		return nil, err
@@ -85,13 +112,31 @@ func ReadDaemon(r io.Reader) ([]Config, error) {
 	return modes, nil
 }
 
-// Nulls and YAML merge keys could silently disable or override a policy.
-func explicit(n *yaml.Node) bool {
-	if n.Kind == yaml.AliasNode || n.ShortTag() == "!!null" || n.ShortTag() == "!!merge" {
+func field(n *yaml.Node, key string) *yaml.Node {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// yaml.v3 silently truncates floating-point ports and IDs and decodes
+// binary keys into field names. Neither has a place in the daemon schema.
+func explicit(n *yaml.Node, legacy bool) bool {
+	if n.Kind == yaml.AliasNode {
+		return legacy
+	}
+	switch n.ShortTag() {
+	case "!!map", "!!seq", "!!str", "!!int", "!!bool":
+	default:
 		return false
 	}
 	for _, child := range n.Content {
-		if !explicit(child) {
+		if !explicit(child, legacy) {
 			return false
 		}
 	}

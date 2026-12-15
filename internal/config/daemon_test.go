@@ -102,3 +102,52 @@ func TestCombinedConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSchemaBoundaries(t *testing.T) {
+	base := combined(t) + extraModes
+	for _, pair := range [][2]string{
+		{"version: 2", "version: 2.9"}, {"[443]", "[443.7]"}, {"first: 15432", "first: 15432.5"}, {"app_id: 123456", "app_id: 1.5"},
+		{"token: {env: CLOUD_TOKEN}", "token: {env: CLOUD_TOKEN}\n  refresh: ''"},
+		{"env: CLOUD_TOKEN", "env: true"}, {"client: client.pem", "client: ./kube.pem"},
+	} {
+		t.Run(pair[1], func(t *testing.T) { reject(t, strings.Replace(base, pair[0], pair[1], 1)) })
+	}
+	cloud, err := os.ReadFile("../../examples/cloud.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{string(cloud) + "http: {}\n", strings.Replace(string(cloud), "token: .local/token", "!!binary dG9rZW4=: {env: EXAMPLE}", 1)} {
+		t.Run("legacy", func(t *testing.T) { reject(t, bad) })
+	}
+}
+func TestLegacyAlternatives(t *testing.T) {
+	for _, tc := range []struct{ file, from, to string }{
+		{"cloud", "token: .local/token", "token: ''\n  refresh: /opt/refresh"},
+		{"postgres", "secret: .local/upstream", "secret: ''\n      env: DB_PASS"},
+		{"postgres", "secret: .local/upstream", "secret: .local/upstream\n      env: ''"},
+		{"postgres", "role: reader\n      database: app", "role: &name reader\n      database: *name"},
+	} {
+		b, err := os.ReadFile("../../examples/" + tc.file + ".yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Read(strings.NewReader(strings.Replace(string(b), tc.from, tc.to, 1)))
+		if err != nil {
+			t.Errorf("%s: %v", tc.to, err)
+			continue
+		}
+		if cfg.Cloud != nil && cfg.Cloud.Refresh != "/opt/refresh" {
+			t.Fatal("lost refresh")
+		}
+		if cfg.Postgres != nil {
+			r := cfg.Postgres.Resources["staging"]
+			if strings.Contains(tc.to, "DB_PASS") {
+				if r.Secret.Env != "DB_PASS" || r.LegacyFile {
+					t.Fatal("lost env")
+				}
+			} else if r.Secret.File != ".local/upstream" || !r.LegacyFile {
+				t.Fatal("lost file")
+			}
+		}
+	}
+}

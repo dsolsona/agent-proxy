@@ -1,105 +1,84 @@
 package config
 
 import (
-	"bytes"
-	"errors"
-	"io"
-
-	"go.yaml.in/yaml/v3"
+	"net/netip"
+	"time"
 )
 
-var invalidYAML = errors.New("invalid configuration structure")
-
-func document(r io.Reader) (*yaml.Node, error) {
-	d := yaml.NewDecoder(r)
-	var doc yaml.Node
-	if d.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode || d.Decode(new(yaml.Node)) != io.EOF {
-		return nil, invalidYAML
+// Decode the v1 wire types before converting paths. In particular, v1
+// accepts an empty unused alternative but never a v2 secret mapping.
+type legacyConfig struct {
+	Version int
+	Worker  string
+	Listen  netip.AddrPort
+	Peer    netip.Addr
+	HTTP    *Policy
+	Cloud   *struct{ Cert, Key, Token, Refresh, Password string }
+	Kube    *struct {
+		Context, CA, Token, Cert, Key, Client string
+		Server                                netip.AddrPort
 	}
-	return doc.Content[0], nil
-}
-
-func strict(n *yaml.Node, v any) error {
-	b, err := yaml.Marshal(n)
-	if err != nil {
-		return invalidYAML
-	}
-	d := yaml.NewDecoder(bytes.NewReader(b))
-	d.KnownFields(true)
-	if d.Decode(v) != nil {
-		return invalidYAML
-	}
-	return nil
-}
-
-// Convert only the legacy scalar fields. Never allow v2 mappings here.
-func legacy(root *yaml.Node) (Config, error) {
-	for i := 0; i < len(root.Content); i += 2 {
-		mode, section := root.Content[i].Value, root.Content[i+1]
-		if section.Kind != yaml.MappingNode {
-			continue
-		}
-		for j := 0; j < len(section.Content); j += 2 {
-			field, value := section.Content[j].Value, section.Content[j+1]
-			switch mode + "." + field {
-			case "cloud.key", "cloud.token", "cloud.password", "github.key", "github.client_token", "kube.key", "kube.token", "mcp.token", "postgres.control", "postgres.password":
-				if !wrap(value, "file") {
-					return Config{}, invalidYAML
-				}
-			case "postgres.resources":
-				if !legacyResources(value) {
-					return Config{}, invalidYAML
-				}
-			}
+	Postgres *struct {
+		Control, Password string
+		First, Last       uint16
+		Idle              time.Duration
+		Resources         map[string]struct {
+			Server                          netip.AddrPort
+			CA, Role, Database, Secret, Env string
+			Port                            uint16
+			Always                          bool
 		}
 	}
-	var c Config
-	if strict(root, &c) != nil || c.Version != 1 {
+	MCP *struct {
+		Token   string
+		Servers map[string]Server
+	}
+	GitHub *struct {
+		Cert, Key      string
+		ClientToken    string       `yaml:"client_token"`
+		AppID          int64        `yaml:"app_id"`
+		InstallationID int64        `yaml:"installation_id"`
+		PrivateKey     SecretSource `yaml:"private_key"`
+		Repositories   []string
+		Permissions    map[string]string
+	}
+}
+
+func (v legacyConfig) mode() (Config, error) {
+	c := Config{Version: v.Version, Worker: v.Worker, Listen: v.Listen, Peer: v.Peer}
+	file := func(path string) SecretSource { return SecretSource{File: path} }
+	count := 0
+	if v.HTTP != nil {
+		count++
+		c.HTTP = *v.HTTP
+	}
+	if g := v.Cloud; g != nil {
+		count++
+		c.Cloud = &Cloud{Cert: g.Cert, Key: file(g.Key), Password: file(g.Password), Token: file(g.Token), Refresh: g.Refresh}
+	}
+	if k := v.Kube; k != nil {
+		count++
+		c.Kube = &Kube{Context: k.Context, CA: k.CA, Token: file(k.Token), Cert: k.Cert, Key: file(k.Key), Client: k.Client, Server: k.Server}
+	}
+	if p := v.Postgres; p != nil {
+		count++
+		c.Postgres = &Postgres{Control: file(p.Control), Password: file(p.Password), First: p.First, Last: p.Last, Idle: p.Idle, Resources: make(map[string]Resource, len(p.Resources))}
+		for name, r := range p.Resources {
+			c.Postgres.Resources[name] = Resource{Server: r.Server, CA: r.CA, Role: r.Role, Database: r.Database,
+				Secret: SecretSource{File: r.Secret, Env: r.Env}, LegacyFile: r.Secret != "", Port: r.Port, Always: r.Always}
+		}
+	}
+	if m := v.MCP; m != nil {
+		count++
+		c.MCP = &MCP{Token: file(m.Token), Servers: m.Servers}
+	}
+	if g := v.GitHub; g != nil {
+		count++
+		c.GitHub = &GitHub{Cert: g.Cert, Key: file(g.Key), ClientToken: file(g.ClientToken), AppID: g.AppID,
+			InstallationID: g.InstallationID, PrivateKey: g.PrivateKey, Repositories: g.Repositories, Permissions: g.Permissions}
+	}
+	if count != 1 {
 		return Config{}, invalidYAML
 	}
-	if c.Postgres != nil {
-		for name, r := range c.Postgres.Resources {
-			r.LegacyFile = r.Secret.File != ""
-			c.Postgres.Resources[name] = r
-		}
-	}
-	return c, c.validate()
-}
-
-func wrap(n *yaml.Node, kind string) bool {
-	if n.Kind != yaml.ScalarNode || n.ShortTag() == "!!null" {
-		return false
-	}
-	old := *n
-	*n = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: kind}, &old}}
-	return true
-}
-
-func legacyResources(resources *yaml.Node) bool {
-	if resources.Kind != yaml.MappingNode {
-		return false
-	}
-	for i := 1; i < len(resources.Content); i += 2 {
-		resource := resources.Content[i]
-		if resource.Kind != yaml.MappingNode {
-			return false
-		}
-		for j := 0; j < len(resource.Content); j += 2 {
-			key, value := resource.Content[j], resource.Content[j+1]
-			var kind string
-			switch key.Value {
-			case "secret":
-				kind = "file"
-			case "env":
-				key.Value = "secret"
-				kind = "env"
-			default:
-				continue
-			}
-			if !wrap(value, kind) {
-				return false
-			}
-		}
-	}
-	return true
+	return c, nil
 }

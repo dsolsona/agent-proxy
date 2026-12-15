@@ -47,7 +47,8 @@ bin/agent-proxy serve -config config.yaml
 ```
 
 Wait for the JSON `ready` event. A failed startup releases every port.
-Restart after policy changes. Existing single-mode version 1 files still work.
+Restart after policy changes. Version 1 remains supported. Review the
+[stricter checks and migration notes](docs/README.md#migrate-two-v1-files).
 Keep the YAML, private server keys and provider credentials on the trusted
 side. Give each client only its endpoints, public trust material and assigned
 local authentication. Ordinary HTTP CONNECT tunnels carry no injected identity.
