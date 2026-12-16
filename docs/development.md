@@ -58,42 +58,46 @@ The gateway itself needs no VM.
 The [development profile](../.microvm.d/config.toml) requests 4 vCPUs,
 8 GiB RAM, a 40 GiB sparse disk and Docker inside the guest. Review the
 profile, guest hooks and [worker task](../.microvm.d/task.md) before launch.
-Codex runs without command approvals in the VM. This profile enables Tern
-and copies the host Codex login and full GitHub CLI token when available.
-Set `codex_auth = false` and `github_auth = false` before creating a worker
-for credential isolation tests.
+Codex runs without command approvals in Tern. The profile copies the
+host Codex login when available. It disables personal GitHub login transfer
+and requests the host gateway's HTTP and GitHub listeners. Every process
+in the guest can use the gateway's assigned permissions. Review the
+[host setup and trust model](https://github.com/dsolsona/microvm-helper/blob/main/docs/agent-proxy.md)
+before granting access. Use a fresh worker for the switch from login transfer.
 
-Run from the agent-proxy checkout. Pick an unused worker name.
+Start the managed gateway on the host first. Run `ap status` and verify
+that both listeners are available. Use a guest-compatible `~/.local/bin/ap`
+or set `MICROVM_AP` to the absolute path of the trusted binary that started
+the daemon. From this checkout, approve the exact worker name and modes
+for each launch or reconnect. Keep the approval out of repository files.
 
 ```sh
 microvm check
 microvm config
 microvm base
-microvm base info
-microvm run proxy-dev --prompt "$(cat .microvm.d/task.md)"
+MICROVM_AGENT_PROXY=proxy-dev:http,github microvm run proxy-dev --prompt "$(cat .microvm.d/task.md)"
+microvm status proxy-dev
 ```
 
+The starter prompt checks the baseline and waits for an assignment.
+Use ordinary `git` and `gh` with HTTPS remotes inside the guest.
+Proxy-aware web clients use the HTTP listener. Direct connections
+remain possible and Docker has its own network settings.
+
 New workers go straight to the task without downloading Go modules or
-compiling the project during setup. Run `make check` inside the worker
+compiling the project during setup. Run `go mod download` then `make check`
 for the baseline. The helper reuses compatible bases. Use `microvm base --rebuild` after
 changing the [base hook](../.microvm.d/base.sh). A profile with `tern = true`
 needs Stencil Tern on the laptop. Other Codex profiles use guest tmux.
 Pass the task as an argument so SSH retains interactive stdin.
 
-- Reconnect with `microvm codex proxy-dev`. If guest tmux rejects xterm-kitty,
-  run `TERM=xterm-256color microvm codex proxy-dev` in a terminal.
+To reconnect, use the same approval for `codex`, `ssh`, `start` or `setup`.
+
+```sh
+MICROVM_AGENT_PROXY=proxy-dev:http,github microvm codex proxy-dev
+```
+
 - A worker has its own source snapshot and branch. New host edits, login
   settings and terminal preferences do not update an existing worker.
 - Close guest tasks before `microvm collect proxy-dev`. Review the collected
   Git bundle and changes before integrating them. Stop with `microvm stop proxy-dev`.
-
-Running the development profile does not route guest egress through agent-proxy.
-See [network boundaries](README.md#decide-where-to-run-it).
-
-Run `make test-keyring` outside any desktop session in a disposable Linux
-guest with dbus, libglib2.0-bin, libsecret-tools and gnome-keyring. It
-compiles four tagged test binaries and creates a private bus and temporary
-home. The six-mode fixture uses synthetic GitHub grants and an absent
-cloud token. Separate tests rotate the App key, cloud token and database
-password. A stalled private bus exercises cancellation during managed
-startup. No provider accounts are needed.
