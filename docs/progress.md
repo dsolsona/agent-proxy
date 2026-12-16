@@ -837,3 +837,20 @@ It cannot make name resolution atomic with the following upstream request.
 Large allowlists may exceed the shared 30-second refresh deadline.
 No local blockers. Next repeat `make test-github` after any gh document
 or credential change. Publication is limited to the existing PR 5 branch.
+
+## Worker startup reliability
+
+The agent-proxy profile now runs only the base hook. New workers can
+open Codex even if module downloads or tests fail. Run `make check` in
+the task. The guest's umask 0002 reproduced a TestManaged failure because
+the temporary config parent was group-writable. The fixture now sets 0700.
+Production permission checks are unchanged. Uncached race tests for
+cmd/ap and internal/managed passed under 0002. The full `make check`,
+`git diff --check`, `microvm config` and `microvm base info` passed.
+The existing base matches. Next verify a fresh worker skips setup builds.
+
+## PR 5 integration with main
+
+Merged the startup fix from a7911a6 into the PR branch. Both handoff
+records are retained. The combined tree passed make check and an uncached
+full race run under umask 0002, including the previously failing TestManaged.

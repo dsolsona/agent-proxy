@@ -15,6 +15,10 @@ import (
 
 func TestManaged(t *testing.T) {
 	d := t.TempDir()
+	// Model a private config parent even with the guest's group-writable umask.
+	if err := os.Chmod(d, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if b, e := exec.CommandContext(t.Context(), "go", "build", "-o", d+"/ap", ".").CombinedOutput(); e != nil {
 		t.Fatal(e, string(b))
 	}
