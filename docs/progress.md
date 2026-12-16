@@ -735,3 +735,14 @@ run plugins and subprocesses, so enforce account and egress isolation
 separately. No live grants, external DNS, public database trust chain or
 other Secret Service implementations were tested. Next offline check is
 `make check`.
+
+## Worker startup reliability
+
+The agent-proxy profile now runs only the base hook. New workers can
+open Codex even if module downloads or tests fail. Run `make check` in
+the task. The guest's umask 0002 reproduced a TestManaged failure because
+the temporary config parent was group-writable. The fixture now sets 0700.
+Production permission checks are unchanged. Uncached race tests for
+cmd/ap and internal/managed passed under 0002. The full `make check`,
+`git diff --check`, `microvm config` and `microvm base info` passed.
+The existing base matches. Next verify a fresh worker skips setup builds.

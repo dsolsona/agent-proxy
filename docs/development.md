@@ -73,7 +73,9 @@ microvm base info
 microvm run proxy-dev --prompt "$(cat .microvm.d/task.md)"
 ```
 
-The helper reuses compatible bases. Use `microvm base --rebuild` after
+New workers go straight to the task without downloading Go modules or
+compiling the project during setup. Run `make check` inside the worker
+for the baseline. The helper reuses compatible bases. Use `microvm base --rebuild` after
 changing the [base hook](../.microvm.d/base.sh). A profile with `tern = true`
 needs Stencil Tern on the laptop. Other Codex profiles use guest tmux.
 Pass the task as an argument so SSH retains interactive stdin.
