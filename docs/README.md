@@ -45,7 +45,7 @@ Add each enabled mode once at the top level. The examples use these ports.
 | [kube](kubernetes.md) | 3131 | Generated kubeconfig, client key pair and gateway certificate | Service account, cluster CA and gateway key |
 | [postgres](postgresql.md) | 3132 | ap, control token and local database password | Upstream password and database CA |
 | [mcp](mcp.md) | 3133 | Endpoint and local bearer token | Tool assignments and backend access |
-| [github](github.md) | 3134 | ap, public CA and local CONNECT password | App signing key, installation tokens and TLS key |
+| [github](github.md) | 3134 | ap, public CA and local CONNECT password | TLS key and host gh login, personal token or App credentials |
 
 ## Migrate two v1 files
 
@@ -105,6 +105,7 @@ token: {file: .local/token}
 | `cloud.password`, `github.client_token`, `mcp.token`, `postgres.control`, `postgres.password` | At startup. Rotate client copies and restart together. |
 | `cloud.token`, `kube.token` | On each authorized request |
 | `postgres.resources.*.secret` or v3 `postgres.connections.*.password` | After local authentication on each new session |
+| V3 `github.auth.token` or `auth: gh` | At startup and on demand after five minutes or rejection. See [personal authentication](github.md#use-a-personal-identity-on-the-host). |
 | `github.private_key` | During startup grant verification and each installation refresh |
 
 Use regular files for secrets, certificates and CA bundles. Pipes and devices
@@ -123,7 +124,7 @@ Check [the environment list](../internal/secrets/provider.go) when migrating.
 Keep daemon secret variables separate from those settings. This filtering
 does not sandbox helpers running under the daemon account. Helpers have ten
 seconds. Secrets must be nonempty and at most 65,536 bytes. The daemon
-retains startup credentials and caches GitHub installation tokens. It reads
+retains startup credentials and caches verified GitHub tokens. It reads
 other upstream secrets at the times shown above. No inline values, interpolation or
 fallback source is supported. Cloud alone can replace `token` with an
 absolute `refresh` executable as described in the [gcloud guide](gcloud.md).
@@ -131,7 +132,7 @@ absolute `refresh` executable as described in the [gcloud guide](gcloud.md).
 ## Startup and shutdown
 
 Wait for one JSON `ready` event on stderr. The daemon prepares startup
-credentials, TLS listeners, the Kubernetes CA and the GitHub grant before
+credentials, TLS listeners, the Kubernetes CA and GitHub identity or grant verification before
 binding. A failure here or while reserving required ports stops startup.
 Readiness does not check lazy tokens, PostgreSQL upstream passwords or
 database CAs. A later lookup failure rejects the affected request or session.
@@ -202,7 +203,7 @@ worker to local and uses the table's loopback ports and peer. Use decimal
 ports and IDs without leading zeros, literal true or false for always,
 and quoted strings for numeric identifiers such as keyring accounts.
 Explicit listen and peer still work. HTTP defaults to ports 80 and 443. Always
-specify a mode and review the policy. Keep explicit GitHub grants and
+specify a mode and review the policy. Keep explicit GitHub repository lists and
 a dedicated Kubernetes token, server, cluster CA, context and upstream RBAC.
 No personal kubeconfig is imported.
 

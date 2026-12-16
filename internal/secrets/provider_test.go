@@ -177,3 +177,40 @@ printf ok`
 		t.Fatal("unexpected helper environment", err)
 	}
 }
+
+func TestGitHubLogin(t *testing.T) {
+	d := t.TempDir()
+	for _, k := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "GH_CONFIG_DIR", "XDG_CACHE_HOME"} {
+		t.Setenv(k, d)
+	}
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+d+"/missing")
+	for _, k := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "HTTPS_PROXY", "http_proxy", "ALL_PROXY", "GH_DEBUG", "GH_ENTERPRISE_TOKEN", "PATH"} {
+		t.Setenv(k, "injected")
+	}
+	if _, err := githubLogin(t.Context(), []string{d}); err == nil {
+		t.Fatal("missing gh")
+	}
+	for _, script := range []string{`test "$#" = 4
+test "$*" = 'auth token --hostname github.com'
+test "$GH_PROMPT_DISABLED" = 1
+test "$GH_NO_UPDATE_NOTIFIER" = 1
+test "$HOME" = "$GH_CONFIG_DIR"
+test "$PWD" = /
+if env | grep -q injected; then exit 1; fi
+if read line; then exit 2; fi
+echo synthetic`, "echo sensitive >&2; echo sensitive; exit 1", "head -c 70000 /dev/zero", "exec sleep 60"} {
+		if err := os.WriteFile(d+"/gh", []byte("#!/bin/sh\nset -e\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		got, err := githubLogin(ctx, []string{d})
+		cancel()
+		if strings.HasSuffix(script, "synthetic") {
+			if err != nil || string(got) != "synthetic\n" {
+				t.Fatal("login failed", err)
+			}
+		} else if err == nil || got != nil || strings.Contains(err.Error(), "sensitive") {
+			t.Fatal("unsafe helper failure")
+		}
+	}
+}

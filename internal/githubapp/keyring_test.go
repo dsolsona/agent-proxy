@@ -12,6 +12,7 @@ import (
 )
 
 func TestDisposableKeyring(t *testing.T) {
+	testPersonalRotation(t, func(value string) config.SecretSource { return ringtest.Store(t, "personal", value) })
 	testTokens(t, func() (config.GitHub, *rsa.PublicKey) {
 		cfg, key := fixture(t)
 		b, err := os.ReadFile(cfg.PrivateKey.File)

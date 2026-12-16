@@ -173,6 +173,8 @@ func openRegular(path string) (*os.File, error) {
 func helperEnv(name string) []string {
 	keys := []string{"HOME", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"}
 	switch name {
+	case "gh":
+		keys = append(keys, "GH_CONFIG_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
 	case "secret-tool":
 		keys = append(keys, "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
 	case "aws":
@@ -227,4 +229,29 @@ func GeneratedKeyring(ctx context.Context, s config.SecretSource, value []byte) 
 		}
 	}
 	return nil
+}
+
+// GitHubLogin reads only the daemon's stored github.com login. In particular,
+// gh gives environment tokens precedence over stored credentials.
+func GitHubLogin(ctx context.Context) ([]byte, error) {
+	return githubLogin(ctx, helperDirs)
+}
+
+func githubLogin(ctx context.Context, dirs []string) ([]byte, error) {
+	path := helperPath("gh", dirs)
+	if path == "" {
+		return nil, errors.New("github.auth requires gh")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "auth", "token", "--hostname", "github.com")
+	cmd.Dir = "/"
+	cmd.WaitDelay = time.Second
+	cmd.Env = append(helperEnv("gh"), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_NO_EXTENSION_UPDATE_NOTIFIER=1")
+	var out boundedOutput
+	cmd.Stdout = &out
+	if cmd.Run() != nil {
+		return nil, errors.New("github.com login unavailable")
+	}
+	return checked(ctx, out.buf.Bytes())
 }

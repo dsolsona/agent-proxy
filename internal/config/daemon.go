@@ -108,6 +108,10 @@ func ReadManaged(r io.Reader, defaults Defaults) ([]Config, error) {
 			modes = append(modes, Config{Listen: s.Listen, Peer: s.Peer, MCP: &s.Settings})
 		}
 		if s := d.GitHub; s != nil {
+			node := field(root, "github")
+			if s.Settings.Auth != nil && (schema != 3 || field(node, "app_id") != nil || field(node, "installation_id") != nil || field(node, "private_key") != nil) {
+				return nil, invalidYAML
+			}
 			modes = append(modes, Config{Listen: s.Listen, Peer: s.Peer, GitHub: &s.Settings})
 		}
 		if len(modes) == 0 {
@@ -198,6 +202,9 @@ func conflicts(modes []Config, clientKey string, same func(SecretSource, SecretS
 			certificates = append(certificates, g.Cert)
 			clients = append(clients, g.ClientToken)
 			host = append(host, g.Key, g.PrivateKey)
+			if g.Auth != nil && !g.Auth.GH {
+				host = append(host, g.Auth.Token)
+			}
 		}
 		if k := c.Kube; k != nil {
 			certificates = append(certificates, k.Cert, k.Client)

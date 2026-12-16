@@ -59,7 +59,10 @@ the assigned client files. Provisioned clients can use `ap psql staging`,
 PostgreSQL uses a local password and verified upstream TLS. Kubernetes
 uses local mutual TLS and explicit upstream RBAC. GitHub and Google
 Cloud use separate authenticated HTTPS interception listeners. MCP uses
-a local bearer token. HTTP tunnels have no injected identity.
+a local bearer token. For Git smart HTTPS and reviewed gh commands, the
+daemon can use a [stored gh login](examples/github-gh.yaml), a
+[personal token](examples/github-token.yaml) or a GitHub App. Give clients
+only their local password and public trust material. HTTP tunnels have no injected identity.
 
 ## Run several listeners together
 
@@ -89,7 +92,7 @@ local authentication. Ordinary HTTP CONNECT tunnels carry no injected identity.
 | Give kubectl a dedicated cluster role | [Kubernetes](docs/kubernetes.md) | [kube.yaml](examples/kube.yaml) |
 | Open and close named database listeners | [PostgreSQL](docs/postgresql.md) | [postgres.yaml](examples/postgres.yaml) |
 | Expose selected tools from local servers | [MCP](docs/mcp.md) | [mcp.yaml](examples/mcp.yaml) |
-| Use Git and selected gh commands | [GitHub App (experimental)](docs/github.md) | [github.yaml](examples/github.yaml) |
+| Use Git and selected gh commands | [GitHub (experimental)](docs/github.md) | [github.yaml](examples/github.yaml) |
 
 ## Using it with agents
 

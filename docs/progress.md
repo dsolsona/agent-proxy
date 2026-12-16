@@ -735,3 +735,17 @@ run plugins and subprocesses, so enforce account and egress isolation
 separately. No live grants, external DNS, public database trust chain or
 other Secret Service implementations were tested. Next offline check is
 `make check`.
+
+## GitHub personal authentication on codex/ap-gh-auth
+
+Started clean at merged main 90b815e. Used umask 022 throughout because
+the reported baseline 0002 managed init failure concerns writable parents.
+Kept those checks unchanged. Baseline make check and the pinned Go
+guidelines CLI passed. Added v3 personal auth, optional expected_account,
+read defaults, offline redaction and shared refresh with stable identity
+checks. Installed guest Secret Service dependencies. Focused config,
+githubapp and secrets race tests, make check (ten examples), git diff
+--check, effective token example display and make test-keyring passed.
+The isolated bus exercised personal token rotation and App key rotation.
+No live providers or worker credentials used. Next extend make test-github
+to run all three methods and review partial permission policies.

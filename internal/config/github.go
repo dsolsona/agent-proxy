@@ -5,17 +5,38 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
+// GitHubAuth is present only for v3 personal credentials.
+type GitHubAuth struct {
+	GH    bool
+	Token SecretSource
+}
+
+func (a *GitHubAuth) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!str" && n.Value == "gh" {
+		a.GH = true
+		return nil
+	}
+	if n.Kind != yaml.MappingNode || len(n.Content) != 2 || n.Content[0].Value != "token" {
+		return invalidYAML
+	}
+	return a.Token.UnmarshalYAML(n.Content[1])
+}
+
 type GitHub struct {
-	Cert           string
-	Key            SecretSource
-	ClientToken    SecretSource `yaml:"client_token"`
-	AppID          int64        `yaml:"app_id"`
-	InstallationID int64        `yaml:"installation_id"`
-	PrivateKey     SecretSource `yaml:"private_key"`
-	Repositories   []string
-	Permissions    map[string]string
+	Auth            *GitHubAuth
+	ExpectedAccount *string `yaml:"expected_account"`
+	Cert            string
+	Key             SecretSource
+	ClientToken     SecretSource `yaml:"client_token"`
+	AppID           int64        `yaml:"app_id"`
+	InstallationID  int64        `yaml:"installation_id"`
+	PrivateKey      SecretSource `yaml:"private_key"`
+	Repositories    []string
+	Permissions     map[string]string
 }
 
 var (
@@ -24,7 +45,17 @@ var (
 )
 
 func (g *GitHub) validate() error {
-	if g.AppID <= 0 || g.InstallationID <= 0 || !g.PrivateKey.Valid() {
+	if g.Auth != nil {
+		if account := g.ExpectedAccount; account != nil && (!ownerName.MatchString(*account) || strings.Contains(*account, "--")) {
+			return errors.New("invalid github.expected_account login")
+		}
+		if g.Permissions == nil {
+			g.Permissions = map[string]string{"contents": "read", "issues": "read", "pull_requests": "read"}
+		}
+		if sameSource(g.Key, g.Auth.Token) {
+			return errors.New("github requires separate TLS and upstream credentials")
+		}
+	} else if g.ExpectedAccount != nil || g.AppID <= 0 || g.InstallationID <= 0 || !g.PrivateKey.Valid() {
 		return errors.New("github requires positive app_id, installation_id and one valid private_key source")
 	}
 	if sameSource(g.Key, g.PrivateKey) || !g.Key.Valid() || !g.ClientToken.Valid() || !validPath(g.Cert) {
@@ -50,11 +81,19 @@ func (g *GitHub) validate() error {
 	}
 	for k, v := range g.Permissions {
 		switch k {
-		case "contents", "pull_requests", "issues":
+		case "issues":
+			if g.Auth != nil {
+				break
+			}
+			fallthrough
+		case "contents", "pull_requests":
 			if v == "write" {
 				continue
 			}
 		case "checks", "actions":
+			if g.Auth != nil {
+				return errors.New("unsupported github.permissions key")
+			}
 		default:
 			return errors.New("unsupported github.permissions key")
 		}

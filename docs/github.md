@@ -1,9 +1,11 @@
-# GitHub App gateway (experimental)
+# GitHub gateway (experimental)
 
 A trusted host authenticates a local client and mediates Git smart HTTPS and
-a small set of GitHub API requests. Only the host knows the GitHub App signing
-key and installation tokens. No browser, OAuth callback, personal token,
-SSH agent or global Git configuration is required.
+a small set of GitHub API requests. Choose a stored host gh login, a personal
+access token or a GitHub App. Only the trusted daemon needs access to
+upstream credentials. Keep its home directory and session separate from
+the client. All three modes use the same local CONNECT password and TLS
+setup.
 
 In [version 2](README.md#resolve-host-secrets), move `listen` and `peer` under
 `github` and convert `key` and `client_token` to secret mappings. Keep
@@ -29,7 +31,81 @@ Other CLI versions, flags and GitHub schema changes may produce different
 documents or permission requirements. A fixture success cannot establish
 that GitHub still supports all fields requested by this gh version.
 
-## Prepare the host
+## Use a personal identity on the host
+
+Copy [github-gh.yaml](../examples/github-gh.yaml) and replace the account
+and repository names. For example, an operator signed in as example-user
+can delegate reads with this policy.
+
+```yaml
+version: 3
+github:
+  auth: gh
+  expected_account: example-user
+  repositories: [demo/project]
+```
+
+The daemon runs `gh auth token --hostname github.com` with a ten-second
+timeout and prompts disabled. Install gh in /usr/local/bin, /usr/bin or
+/bin. Use the operator's stored login and an accessible, unlocked credential
+store. The helper inherits trusted home, XDG, locale, GH_CONFIG_DIR and
+session bus settings. It ignores proxy variables, GH_HOST, GH_TOKEN and
+GITHUB_TOKEN. There is no fallback. Switch accounts on the host before
+startup. Optional `expected_account` checks the login case-insensitively
+for either personal method. It does not change the active login.
+
+Alternatively use a fine-grained PAT limited to the required repositories
+and operations. Replace just the auth line with the following mapping.
+
+```yaml
+  auth: {token: {keyring: {service: agent-proxy, account: work}}}
+```
+
+See [github-token.yaml](../examples/github-token.yaml) for PR creation.
+All [host secret sources](README.md#resolve-host-secrets) work here.
+Supply one nonempty printable ASCII token without spaces, optionally
+ending in one LF. Keep the upstream token separate from `client_token`.
+Never combine personal auth with app_id, installation_id or private_key.
+
+List 1–500 repositories under one owner. Metadata reads are implicit.
+Omitting permissions grants local read access to contents, issues and
+pull_requests. An explicit nonempty map replaces all three defaults.
+Use read or write for contents (Git) and pull_requests, and read for
+issues. For example, `permissions: {contents: write}` permits fetch and
+push but disables issue and PR routes.
+
+```sh
+bin/agent-proxy check -config config.yaml
+bin/ap config show --effective -config config.yaml
+bin/ap init -config config.yaml
+bin/ap start
+```
+
+Only start contacts GitHub in this sequence. For foreground operation
+after file-based init, run `bin/agent-proxy serve -config config.yaml`
+instead of start. See [managed setup](README.md#manage-a-local-daemon-on-linux)
+for client distribution. Skip the App and manual certificate steps below
+when using generated material.
+
+At startup and on the first authorized request after five minutes, the
+daemon reads the selected source, verifies GET /user and checks GET
+/repos/OWNER/REPO for every name. The numeric account ID and repository
+numeric and node IDs must remain stable until restart. A failed check blocks
+access without reusing the old token. The shared refresh has 30 seconds
+for all calls, so keep lists small and budget for API rate limits. A 401
+invalidates the cached token without replaying the request. Retry delays
+are five seconds after rejection and 30 seconds after failed verification.
+Replace file or provider secrets atomically. Restart for environment changes
+or immediate revalidation. Revoke compromised tokens at GitHub.
+
+**Visibility does not establish token scope or write access.** Public
+metadata may be visible to a token without private access. A personal
+login may have much broader privileges and writes act as that user.
+GitHub can still deny locally allowed operations. Review repository
+ownership before restart and stop the gateway during transfers or renames.
+Name-based requests between checks can observe upstream changes.
+
+## Prepare a GitHub App on the host
 
 1. Register a private GitHub App for one owner. Disable webhooks if unused.
    Grant only the required repository permissions. For the example, choose
@@ -101,7 +177,7 @@ bin/agent-proxy check -config config.yaml
 bin/agent-proxy serve -config config.yaml
 ```
 
-`check` is offline. Before binding, `serve` loads TLS and local credentials,
+`check` is offline. In App mode, before binding, `serve` loads TLS and local credentials,
 signs an [App JWT](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app),
 requests a [narrow installation grant](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app)
 and checks permissions and the complete [repository listing](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation).
