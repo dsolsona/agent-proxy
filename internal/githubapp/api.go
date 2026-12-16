@@ -36,7 +36,7 @@ func jsonBody(r *http.Request) []byte {
 var branchName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,254}$`)
 
 func branch(name string) bool {
-	if !branchName.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || strings.HasPrefix(name, "refs/") {
+	if name == "HEAD" || !branchName.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || strings.HasPrefix(name, "refs/") {
 		return false
 	}
 	for p := range strings.SplitSeq(name, "/") {
@@ -99,6 +99,11 @@ func (s *tokens) apiRoute(r *http.Request) operation {
 	perm := s.cfg.Permissions["pull_requests"]
 	switch p[3] {
 	case "issues":
+		// Both REST issue endpoints can return PRs. A personal token
+		// can see them even when the local policy omits pull_requests.
+		if s.cfg.Auth != nil && perm == "" {
+			return deny
+		}
 		perm = s.cfg.Permissions["issues"]
 	case "pulls":
 	default:

@@ -41,7 +41,7 @@ mcp:
 }
 
 func TestRejectHostSecretAliases(t *testing.T) {
-	for _, method := range []string{"symlink", "hardlink", "client-key"} {
+	for _, method := range []string{"symlink", "hardlink", "client-key", "github-token"} {
 		t.Run(method, func(t *testing.T) {
 			d := t.TempDir()
 			t.Chdir(d)
@@ -63,6 +63,14 @@ cloud:
 				if err := os.Symlink("host", "local"); err != nil {
 					t.Fatal(err)
 				}
+			case "github-token":
+				doc = `version: 3
+github:
+  auth: {token: {file: host}}
+  repositories: [demo/project]
+  client_token: {file: local}
+`
+				fallthrough
 			case "hardlink":
 				if err := os.Link("host", "local"); err != nil {
 					t.Fatal(err)
@@ -107,5 +115,49 @@ func TestInitRejectsWritableParent(t *testing.T) {
 	}
 	if Init(t.Context(), d+"/config", false, "") == nil {
 		t.Fatal("accepted replaceable state directory")
+	}
+}
+
+func TestRejectStoredGitHubLoginAsClientSecret(t *testing.T) {
+	for _, location := range []string{"HOME", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"} {
+		t.Run(location, func(t *testing.T) {
+			d := t.TempDir()
+			t.Chdir(d)
+			t.Setenv("HOME", d)
+			t.Setenv("XDG_CONFIG_HOME", "")
+			t.Setenv("GH_CONFIG_DIR", "")
+			t.Setenv("XDG_RUNTIME_DIR", d)
+			t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+d+"/missing")
+			dir := d + "/.config/gh"
+			if location == "XDG_CONFIG_HOME" {
+				t.Setenv(location, d)
+				dir = d + "/gh"
+			}
+			if location == "GH_CONFIG_DIR" {
+				dir = d + "/custom"
+				t.Setenv(location, dir)
+			}
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dir+"/hosts.yml", []byte(`{"github.com":{"user":"fixture","oauth_token":"synthetic-disposable-example"}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(dir+"/hosts.yml", "local"); err != nil {
+				t.Fatal(err)
+			}
+			policy := `version: 3
+github: {auth: gh, repositories: [demo/project]}
+mcp:
+  token: {file: local}
+  servers: {docs: {address: 127.0.0.1:8101, tools: [lookup]}}
+`
+			if err := os.WriteFile("policy", []byte(policy), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if Init(t.Context(), "policy", false, "") == nil {
+				t.Fatal("provisioned host login")
+			}
+		})
 	}
 }

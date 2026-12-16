@@ -1,4 +1,4 @@
-// Package githubapp mediates Git and gh for a single GitHub App installation.
+// Package githubapp mediates Git and gh using verified host credentials.
 package githubapp
 
 import (
@@ -39,7 +39,9 @@ type tokens struct {
 	now          func() time.Time
 	mu           sync.Mutex
 	pinned       map[string]identity
+	account      int64
 	value        string
+	verifying    string // Personal candidate awaiting identity checks.
 	renew, retry time.Time
 	lastErr      error
 	refreshing   chan struct{}
@@ -49,6 +51,9 @@ func (s *tokens) Token(ctx context.Context) (string, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
+		}
+		if s.lifetime != nil && s.lifetime.Err() != nil {
+			return "", s.lifetime.Err()
 		}
 		s.mu.Lock()
 		now := s.now()
@@ -85,6 +90,7 @@ func (s *tokens) runRefresh(now time.Time) {
 	err := s.refresh(ctx, now)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.verifying = ""
 	if err != nil {
 		s.lastErr = err
 		s.retry = s.now().Add(30 * time.Second)
@@ -96,9 +102,14 @@ func (s *tokens) runRefresh(now time.Time) {
 func (s *tokens) invalidate(v string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A late 401 can arrive after /user succeeds but before the last
+	// repository check. Never publish the rejected candidate in that case.
+	if s.verifying == v {
+		s.verifying = ""
+	}
 	if s.value == v {
 		s.value = ""
-		s.lastErr = errors.New("github installation token rejected")
+		s.lastErr = errors.New("github token rejected")
 		s.retry = s.now().Add(5 * time.Second)
 	}
 }
@@ -119,12 +130,15 @@ const apiOrigin = "https://api.github.com"
 
 func (s *tokens) request(ctx context.Context, path, auth string, body []byte, result any) error {
 	method, status, field := "GET", 200, "repositories"
+	if path == "/user" {
+		field = "account"
+	}
 	if body != nil {
 		method, status, field = "POST", 201, "installation_id, permissions or repositories"
 	}
 	r, err := http.NewRequestWithContext(ctx, method, apiOrigin+path, bytes.NewReader(body))
 	if err != nil {
-		return errors.New("invalid installation request")
+		return errors.New("invalid github request")
 	}
 	r.Header.Set("Authorization", "Bearer "+auth)
 	r.Header.Set("Accept", "application/vnd.github+json")
@@ -134,6 +148,9 @@ func (s *tokens) request(ctx context.Context, path, auth string, body []byte, re
 		return fmt.Errorf("github %s verification unavailable", field)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized && s.cfg.Auth != nil {
+		s.invalidate(auth)
+	}
 	if resp.StatusCode != status {
 		return fmt.Errorf("github %s verification failed (HTTP %d)", field, resp.StatusCode)
 	}
@@ -146,6 +163,9 @@ func (s *tokens) request(ctx context.Context, path, auth string, body []byte, re
 }
 
 func (s *tokens) refresh(ctx context.Context, now time.Time) error {
+	if s.cfg.Auth != nil {
+		return s.personal(ctx)
+	}
 	key, err := secrets.Key(ctx, s.cfg.PrivateKey)
 	if err != nil {
 		return err
@@ -212,15 +232,31 @@ func (s *tokens) refresh(ctx context.Context, now time.Time) error {
 			ids[id.Node] = id
 		}
 	}
-	if len(wanted) != 0 || s.pinned != nil && !maps.Equal(ids, s.pinned) || !renew.After(s.now()) {
+	if len(wanted) != 0 || !renew.After(s.now()) {
 		return mismatch
 	}
+	return s.adopt(ctx, grant.Token, renew, 0, ids)
+}
+
+// A refresh never changes the original identity map. Route authorization
+// can read it without locking after successful startup.
+func (s *tokens) adopt(ctx context.Context, token string, renew time.Time, account int64, ids map[string]identity) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if account != 0 && s.verifying != token {
+		return errors.New("github token rejected during verification")
+	}
+	if s.pinned != nil && (account != s.account || !maps.Equal(ids, s.pinned)) {
+		return errors.New("github account or repository identity changed")
+	}
 	if s.pinned == nil {
+		s.account = account
 		s.pinned = ids
 	}
-	s.value = grant.Token
+	s.value = token
 	s.renew = renew
 	return nil
 }

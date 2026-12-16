@@ -1,0 +1,5 @@
+version: 3
+github:
+  auth: {token: {keyring: {service: agent-proxy, account: work}}}
+  repositories: [demo/project]
+  permissions: {contents: read, issues: read, pull_requests: write}

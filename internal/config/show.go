@@ -19,7 +19,14 @@ func Show(w io.Writer, modes []Config) error {
 			out["kube"] = m
 		case c.GitHub != nil:
 			m["repositories"], m["permissions"] = c.GitHub.Repositories, c.GitHub.Permissions
-			m["app_id"], m["installation_id"] = c.GitHub.AppID, c.GitHub.InstallationID
+			switch {
+			case c.GitHub.Auth == nil:
+				m["app_id"], m["installation_id"] = c.GitHub.AppID, c.GitHub.InstallationID
+			case c.GitHub.Auth.GH:
+				m["auth"] = "gh"
+			default:
+				m["auth"] = "token"
+			}
 			out["github"] = m
 		case c.MCP != nil:
 			m["servers"] = c.MCP.Servers

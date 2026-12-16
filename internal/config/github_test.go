@@ -26,3 +26,39 @@ func TestGitHub(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonalGitHub(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	read := func(auth, extra string) (Config, error) {
+		return Read(strings.NewReader("version: 3\ngithub:\n  repositories: [Demo/Project]\n  auth: " + auth + "\n  " + extra + "\n"))
+	}
+	for _, auth := range []string{"gh", "{token: {env: PRIVATE}}", "{token: {file: PRIVATE}}", "{token: {keyring: {service: agent-proxy, account: PRIVATE}}}", "{token: {aws_secrets_manager: {secret_id: PRIVATE, region: us-east-1}}}", "{token: {gcp_secret_manager: {project: example-dev, secret: PRIVATE, version: latest}}}"} {
+		c, err := read(auth, "expected_account: PRIVATE")
+		if err != nil {
+			t.Fatal(auth, err)
+		}
+		var out strings.Builder
+		if Show(&out, []Config{c}) != nil || strings.Contains(out.String(), "PRIVATE") || strings.Count(out.String(), ": read") != 3 || !strings.Contains(out.String(), "[redacted]") {
+			t.Fatal("effective policy")
+		}
+	}
+	for _, a := range []string{"token", "{}", "{gh: true}", "{token: inline}", "{token: {env: XYZ, file: ''}}", "{token: {env: XYZ}, gh: true}", "{token: {keyring: {service: x, account: y, other: z}}}", "{token: {env: true}}", "{token: {env: XYZ}, token: {env: ABC}}"} {
+		if _, err := read(a, ""); err == nil {
+			t.Error(a)
+		}
+	}
+	for _, extra := range []string{"app_id: 0", "installation_id: 1", "private_key: {file: x}", "expected_account: ''", "expected_account: a/b", "permissions: {}", "permissions: {issues: write}", "permissions: {actions: read}", "permissions: {contents: read, contents: write}", "permissions: {contents: none}", "client_token: {env: UPSTREAM}"} {
+		if _, err := read("{token: {env: UPSTREAM}}", extra); err == nil {
+			t.Error(extra)
+		}
+	}
+	for _, doc := range []string{"version: 3\ngithub: {auth: gh}", "version: 2\nworker: test\ngithub: {listen: '127.0.0.1:3134', peer: 127.0.0.1, cert: a, key: {file: b}, client_token: {file: c}, auth: gh, repositories: [demo/project]}"} {
+		if _, err := Read(strings.NewReader(doc)); err == nil {
+			t.Error(doc)
+		}
+	}
+	c, err := read("gh", "permissions: {contents: write}")
+	if err != nil || len(c.GitHub.Permissions) != 1 {
+		t.Fatal("explicit permissions must replace defaults")
+	}
+}

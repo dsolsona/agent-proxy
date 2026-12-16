@@ -1,0 +1,5 @@
+version: 3
+github:
+  auth: gh
+  expected_account: example-user
+  repositories: [demo/project]

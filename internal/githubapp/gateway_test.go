@@ -60,6 +60,7 @@ type rig struct {
 	roots        *x509.CertPool
 	mints, calls atomic.Int32
 	offset       atomic.Int64
+	account      atomic.Int64
 }
 
 func setup(t *testing.T, h http.Handler) *rig {
@@ -72,6 +73,7 @@ func setupWith(t *testing.T, h http.Handler, issue func(*testing.T, *config.GitH
 	cfg, _ := fixture(t)
 	cert := issue(t, &cfg)
 	f := &rig{cfg: cfg, roots: x509.NewCertPool()}
+	f.account.Store(123)
 	ca, err := os.ReadFile(filepath.Join(filepath.Dir(cfg.Cert), "ca"))
 	if err != nil || !f.roots.AppendCertsFromPEM(ca) {
 		t.Fatal("test CA")
@@ -82,9 +84,20 @@ func setupWith(t *testing.T, h http.Handler, issue func(*testing.T, *config.GitH
 			t.Error("upstream identity")
 		}
 		if r.URL.Path == "/app/installations/34/access_tokens" {
+			if cfg.Auth != nil {
+				t.Error("unexpected App fallback")
+			}
 			n := f.mints.Add(1)
 			w.WriteHeader(201)
 			fmt.Fprintf(w, `{"token":"fixture-token-%d","expires_at":%q,"permissions":{"contents":"write","issues":"read","pull_requests":"write"}}`, n, now().Add(time.Hour).Format(time.RFC3339))
+			return
+		}
+		if r.URL.Path == "/user" && cfg.Auth != nil {
+			n := f.mints.Add(1)
+			if r.Method != "GET" || r.Header.Get("Authorization") != fmt.Sprintf("Bearer fixture-token-%d", n) {
+				t.Error("personal credential")
+			}
+			fmt.Fprintf(w, `{"id":%d,"login":"fixture"}`, f.account.Load())
 			return
 		}
 		token := fmt.Sprintf("fixture-token-%d", f.mints.Load())
@@ -111,6 +124,7 @@ func setupWith(t *testing.T, h http.Handler, issue func(*testing.T, *config.GitH
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(g.Close)
 	f.proxy = httptest.NewServer(g)
 	t.Cleanup(f.proxy.Close)
 	return f
