@@ -21,6 +21,10 @@ experience and keep upstream credentials on the host.
   networking or sibling repositories to explicit user authorization. Inside
   a worker use only disposable local services. Keep commits on its task branch.
 
+In a proxy-enabled microVM, use ordinary `git` and `gh` through the installed
+wrappers with HTTPS remotes. Never transfer personal GitHub credentials
+or bypass a denied operation. Use synthetic credentials for tests.
+
 ## Go
 
 - Target go.mod. Use the modern Go guidelines skill when available. Prefer the

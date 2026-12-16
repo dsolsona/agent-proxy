@@ -6,8 +6,11 @@ docker = true
 codex = true
 tern = true
 codex_auth = true
-# Copies the host gh token with its full permissions into new workers.
-github_auth = true
+github_auth = false
+
+[agent_proxy]
+http = true
+github = true
 
 [hooks]
 base = "base.sh"

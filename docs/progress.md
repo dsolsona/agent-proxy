@@ -854,3 +854,16 @@ The existing base matches. Next verify a fresh worker skips setup builds.
 Merged the startup fix from a7911a6 into the PR branch. Both handoff
 records are retained. The combined tree passed make check and an uncached
 full race run under umask 0002, including the previously failing TestManaged.
+
+## Development worker profile
+
+Fresh Firecracker smoke testing used the merged helper (3be9925) and
+agent-proxy (01df1c5). The smoke VM used 2 CPUs and 3 GiB. The committed
+profile keeps 4 CPUs and 8 GiB. Both requested forwards reported healthy.
+Web requests reached the audit listener, stock Git and gh read the assigned
+repository, and an unlisted Git remote returned 403. The guest had no
+personal GitHub CLI login. The HTTP proxy is advisory.
+
+An empty module cache blocked the first offline make check. After
+go mod download and go mod verify, make check passed. Next verify that
+the branch push and PR creation appear in the host GitHub audit log.
