@@ -749,3 +749,35 @@ githubapp and secrets race tests, make check (ten examples), git diff
 The isolated bus exercised personal token rotation and App key rotation.
 No live providers or worker credentials used. Next extend make test-github
 to run all three methods and review partial permission policies.
+
+## GitHub personal policy review and stock clients
+
+Reviewed the branch against 90b815e. Personal REST issue endpoints require
+both read permissions because they can include PRs. The reviewed issue
+detail query uses issue alone when pull_requests is absent. Personal PR
+details omit check rollups and the head repository object. Added denial
+counts for discovery, receive-pack POST, REST and all reviewed documents,
+including invalid head, base and repository IDs. A late 401 during candidate
+verification now prevents publication of the rejected value. Added split
+Git credential echo and managed token hard-link regressions.
+
+Passed sequentially with umask 022 and synthetic identities.
+
+- `make check` including ten examples, formatting, vet and race tests
+- `go test -race -count=1 -timeout 45s ./...`
+- `make test-keyring` with a private bus and disposable GNOME Keyring
+- `make test-github` with Git 2.43.0 and gh 2.45.0 in network-disabled
+  Docker. App, isolated stored gh login and file token runs cloned,
+  fetched, pushed across refresh, paginated and created a synthetic PR.
+  Separate gh and token runs denied writes with omitted permissions.
+- `git diff --check` and the branch whitespace check against 90b815e.
+  No VM files changed. No fixture containers remained.
+
+Also ran repeat ap init, failed ap start, ap status and failed foreground
+serve in temporary homes with a missing login and an invalid token.
+Neither left a control socket. Positive GitHub traffic used the real managed
+leaf and password with an injected local upstream in process. No successful
+live daemon login, external provider, personal keyring or public smoke test.
+The worker login is reserved for authorized publication. The baseline
+umask 0002 issue remains separate. No local blockers. Next run
+`make test-github` when changing gh or its reviewed operations.

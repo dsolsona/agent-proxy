@@ -26,6 +26,9 @@ func (s *tokens) personal(ctx context.Context) error {
 	if !secrets.ValidBearer(token) {
 		return errors.New("invalid github token")
 	}
+	s.mu.Lock()
+	s.verifying = token
+	s.mu.Unlock()
 	var user struct {
 		ID    int64  `json:"id"`
 		Login string `json:"login"`

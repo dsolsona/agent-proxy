@@ -164,3 +164,21 @@ func TestPersonalCancellation(t *testing.T) {
 		t.Fatal("adopted after shutdown")
 	}
 }
+
+func TestRejectionDuringVerification(t *testing.T) {
+	t.Setenv("SYNTHETIC", "synthetic")
+	s := tokens{cfg: config.GitHub{Auth: &config.GitHubAuth{Token: config.SecretSource{Env: "SYNTHETIC"}}, Repositories: []string{"demo/a"}}, now: time.Now}
+	s.tr = roundTrip(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if r.URL.Path == "/user" {
+			fmt.Fprint(w, `{"id":1,"login":"alice"}`)
+		} else {
+			s.invalidate("synthetic")
+			fmt.Fprint(w, `{"id":7,"node_id":"A","full_name":"demo/a"}`)
+		}
+		return w.Result(), nil
+	})
+	if v, err := s.Token(t.Context()); err == nil || v != "" || s.pinned != nil || s.verifying != "" {
+		t.Fatal("adopted rejected candidate")
+	}
+}

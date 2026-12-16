@@ -41,6 +41,7 @@ type tokens struct {
 	pinned       map[string]identity
 	account      int64
 	value        string
+	verifying    string // Personal candidate awaiting identity checks.
 	renew, retry time.Time
 	lastErr      error
 	refreshing   chan struct{}
@@ -50,6 +51,9 @@ func (s *tokens) Token(ctx context.Context) (string, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
+		}
+		if s.lifetime != nil && s.lifetime.Err() != nil {
+			return "", s.lifetime.Err()
 		}
 		s.mu.Lock()
 		now := s.now()
@@ -86,6 +90,7 @@ func (s *tokens) runRefresh(now time.Time) {
 	err := s.refresh(ctx, now)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.verifying = ""
 	if err != nil {
 		s.lastErr = err
 		s.retry = s.now().Add(30 * time.Second)
@@ -97,6 +102,11 @@ func (s *tokens) runRefresh(now time.Time) {
 func (s *tokens) invalidate(v string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A late 401 can arrive after /user succeeds but before the last
+	// repository check. Never publish the rejected candidate in that case.
+	if s.verifying == v {
+		s.verifying = ""
+	}
 	if s.value == v {
 		s.value = ""
 		s.lastErr = errors.New("github token rejected")
@@ -232,6 +242,9 @@ func (s *tokens) adopt(ctx context.Context, token string, renew time.Time, accou
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if account != 0 && s.verifying != token {
+		return errors.New("github token rejected during verification")
 	}
 	if s.pinned != nil && (account != s.account || !maps.Equal(ids, s.pinned)) {
 		return errors.New("github account or repository identity changed")

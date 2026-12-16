@@ -82,9 +82,20 @@ func setupWith(t *testing.T, h http.Handler, issue func(*testing.T, *config.GitH
 			t.Error("upstream identity")
 		}
 		if r.URL.Path == "/app/installations/34/access_tokens" {
+			if cfg.Auth != nil {
+				t.Error("unexpected App fallback")
+			}
 			n := f.mints.Add(1)
 			w.WriteHeader(201)
 			fmt.Fprintf(w, `{"token":"fixture-token-%d","expires_at":%q,"permissions":{"contents":"write","issues":"read","pull_requests":"write"}}`, n, now().Add(time.Hour).Format(time.RFC3339))
+			return
+		}
+		if r.URL.Path == "/user" && cfg.Auth != nil {
+			n := f.mints.Add(1)
+			if r.Method != "GET" || r.Header.Get("Authorization") != fmt.Sprintf("Bearer fixture-token-%d", n) {
+				t.Error("personal credential")
+			}
+			io.WriteString(w, `{"id":123,"login":"fixture"}`)
 			return
 		}
 		token := fmt.Sprintf("fixture-token-%d", f.mints.Load())
@@ -111,6 +122,7 @@ func setupWith(t *testing.T, h http.Handler, issue func(*testing.T, *config.GitH
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(g.Close)
 	f.proxy = httptest.NewServer(g)
 	t.Cleanup(f.proxy.Close)
 	return f

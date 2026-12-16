@@ -50,12 +50,13 @@ example and limitations are documented. Keep changes local.
 5. **MCP.** Aggregate assigned servers, namespace tools and check both listing
    and direct invocation. Deny other methods by default. Test pagination and
    direct calls to unlisted tools.
-6. **GitHub App (experimental).** A dedicated loopback gateway validates one
-   installation grant before startup and on refresh. Isolated Git and gh
-   fixture checks cover pushes across renewal and repository-scoped PR creation.
-   See [setup and limits](github.md). Live App, provider and additional gh
-   version checks remain separate opt-in work. Require explicit approval for
-   a disposable live repository and least-privilege App.
+6. **GitHub (experimental).** The loopback gateway verifies an App grant
+   or a v3 host gh login or personal token before startup and on refresh.
+   Personal identities and repositories stay pinned for the process lifetime.
+   Isolated Git and gh checks cover read-only denials, pushes across renewal
+   and same-repository PR creation. See [setup and limits](github.md).
+   Additional gh versions need document review. Live GitHub and provider
+   checks require separate approval and disposable least-privilege access.
 7. **Later.** AWS single-port interception with service and region validation
    before SigV4, MySQL, time-limited approvals and richer policy as needed.
 

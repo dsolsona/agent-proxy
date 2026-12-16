@@ -24,9 +24,11 @@ network interface is loopback. Its only host mount contains ap, the public
 CA, a local password and a Unix socket. The test removes the container and
 its scratch image on exit.
 
-The matrix passed with Git 2.43.0 and gh 2.45.0. It exercises a clone with
+The matrix passed with Git 2.43.0 and gh 2.45.0 for an App, a synthetic
+login in a temporary gh configuration and a token file. Both personal modes
+also exercise default read-only denials. The write tests cover a clone with
 60 additional branch tips, a large push, renewal, numeric pagination links
-and operation-specific GraphQL responses. No live App has been tested.
+and operation-specific GraphQL responses. No live GitHub credentials were tested.
 Other CLI versions, flags and GitHub schema changes may produce different
 documents or permission requirements. A fixture success cannot establish
 that GitHub still supports all fields requested by this gh version.
@@ -73,6 +75,15 @@ pull_requests. An explicit nonempty map replaces all three defaults.
 Use read or write for contents (Git) and pull_requests, and read for
 issues. For example, `permissions: {contents: write}` permits fetch and
 push but disables issue and PR routes.
+
+GitHub REST issue lists and details can include PRs. Personal policies
+therefore need both issues and pull_requests access for these routes.
+With issues alone, `ap gh issue list` and `ap gh issue view` still work
+through GraphQL. The gateway narrows the detail query to issues only.
+Personal PR detail queries omit status checks, workflow data and the
+head repository object. Responses can still mention forks, users and
+other resources linked from the selected repository. Review the
+[operation limits](#limits) before granting write access.
 
 ```sh
 bin/agent-proxy check -config config.yaml
@@ -284,8 +295,8 @@ settings to its children. Do not log child environments or enable tracing.
   lookup. Use explicit repository, head and base. No fork selector, generic
   GraphQL, viewer, search, organization, workflow administration,
   merge endpoint, browser login, LFS, packages or release assets.
-- GitHub controls App permissions and repository rules. Contents write can
+- GitHub controls upstream permissions and repository rules. Contents write can
   enable force pushes and pushes to any branch that GitHub allows. The
   gateway provides no branch ownership, branch read isolation or guarantee
-  against merging. Configure rulesets, keep the App off bypass lists and
+  against merging. Configure rulesets, keep the delegated identity off bypass lists and
   review CI triggers and workflow secret exposure before enabling writes.

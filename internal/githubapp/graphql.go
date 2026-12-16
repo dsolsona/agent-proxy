@@ -141,6 +141,24 @@ func (s *tokens) graphql(r *http.Request) operation {
 		// branches of the issueOrPullRequest union.
 		const cards = "projectCards(first:100){nodes{project{name}column{name}},totalCount},"
 		doc.Query = strings.ReplaceAll(documents[kind], cards, "")
+		if s.cfg.Auth != nil {
+			switch {
+			case kind == "issue" && pull == "":
+				// Narrow the union to Issue before sending the query.
+				before, _, ok := strings.Cut(doc.Query, "...on PullRequest{")
+				if !ok {
+					return deny
+				}
+				doc.Query = strings.Replace(before, "issue: issueOrPullRequest(", "issue(", 1) + "} } }"
+			case kind == "pull":
+				// The personal policy does not delegate checks or workflow data.
+				before, _, ok := strings.Cut(doc.Query, "statusCheckRollup:")
+				if !ok {
+					return deny
+				}
+				doc.Query = strings.Replace(before, "headRepository{id,name},", "", 1) + "id} } }"
+			}
+		}
 	default:
 		return operation{repo, kind}
 	}

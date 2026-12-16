@@ -41,7 +41,7 @@ mcp:
 }
 
 func TestRejectHostSecretAliases(t *testing.T) {
-	for _, method := range []string{"symlink", "hardlink", "client-key"} {
+	for _, method := range []string{"symlink", "hardlink", "client-key", "github-token"} {
 		t.Run(method, func(t *testing.T) {
 			d := t.TempDir()
 			t.Chdir(d)
@@ -63,6 +63,14 @@ cloud:
 				if err := os.Symlink("host", "local"); err != nil {
 					t.Fatal(err)
 				}
+			case "github-token":
+				doc = `version: 3
+github:
+  auth: {token: {file: host}}
+  repositories: [demo/project]
+  client_token: {file: local}
+`
+				fallthrough
 			case "hardlink":
 				if err := os.Link("host", "local"); err != nil {
 					t.Fatal(err)

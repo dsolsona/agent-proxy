@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -76,8 +77,10 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 			out.Header.Set(key, v)
 		}
 	}
+	var basic string
 	if host == "github.com" {
 		out.SetBasicAuth("x-access-token", token)
+		basic = strings.TrimPrefix(out.Header.Get("Authorization"), "Basic ")
 	} else {
 		out.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -98,7 +101,7 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 		g.source.invalidate(token)
 	}
 	for _, key := range []string{"X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After", "ETag", "Last-Modified", "Content-Type", "Cache-Control"} {
-		if v := resp.Header.Get(key); v != "" && !strings.Contains(v, token) {
+		if v := resp.Header.Get(key); v != "" && !strings.Contains(v, token) && (basic == "" || !strings.Contains(v, basic)) {
 			w.Header().Set(key, v)
 		}
 	}
@@ -132,8 +135,44 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 	}
 	decision, reason = "allow", "ok"
 	w.WriteHeader(status)
-	if _, err = io.Copy(w, body); err != nil {
+	if basic != "" {
+		err = copyGit(w, body, token, basic)
+	} else {
+		_, err = io.Copy(w, body)
+	}
+	if err != nil {
 		reason = "stream"
 		panic(http.ErrAbortHandler)
+	}
+}
+
+// Keep enough trailing bytes to detect literal credential echoes across
+// reads without buffering a whole pack or sending part of an echoed token.
+func copyGit(w io.Writer, r io.Reader, token, basic string) error {
+	keep := max(len(token), len(basic)) - 1
+	buf := make([]byte, 32<<10+keep)
+	pending := 0
+	for {
+		n, err := r.Read(buf[pending:])
+		data := buf[:pending+n]
+		if bytes.Contains(data, []byte(token)) || bytes.Contains(data, []byte(basic)) {
+			return errors.New("github credential in response")
+		}
+		send := max(0, len(data)-keep)
+		if err == io.EOF {
+			send = len(data)
+		}
+		if send > 0 {
+			if _, e := w.Write(data[:send]); e != nil {
+				return e
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		pending = copy(buf, data[send:])
 	}
 }

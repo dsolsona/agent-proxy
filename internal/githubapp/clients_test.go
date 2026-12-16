@@ -97,7 +97,36 @@ func TestClients(t *testing.T) {
 	if os.Getenv("AP_TEST_IMAGE") == "" {
 		t.Skip("make test-github")
 	}
+	for _, mode := range []string{"app", "gh", "token"} {
+		t.Run(mode, func(t *testing.T) { testClients(t, mode, false) })
+		if mode != "app" {
+			t.Run(mode+"-read-only", func(t *testing.T) { testClients(t, mode, true) })
+		}
+	}
+}
+
+func testClients(t *testing.T, mode string, readOnly bool) {
 	dir := t.TempDir()
+	rotate := func(token string) {
+		if mode == "app" {
+			return
+		}
+		path := dir + "/token"
+		if mode == "gh" {
+			path = dir + "/hosts.yml"
+			token = "github.com:\n    user: fixture\n    oauth_token: " + token + "\n"
+		}
+		if err := os.WriteFile(path, []byte(token), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "GH_CONFIG_DIR"} {
+		t.Setenv(key, dir)
+	}
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+dir+"/missing")
+	t.Setenv("GH_TOKEN", "ignored")
+	t.Setenv("GITHUB_TOKEN", "ignored")
+	rotate("fixture-token-1")
 	repo := dir + "/demo/project.git"
 	git := func(input string, args ...string) string {
 		t.Helper()
@@ -126,7 +155,7 @@ func TestClients(t *testing.T) {
 	var created atomic.Bool
 	f := setupWith(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "github.com" {
-			fakeAPI(t, w, r, &created)
+			fakeAPI(t, w, r, &created, mode)
 			return
 		}
 		if r.URL.Path == "/demo/project.git/git-upload-pack" && r.Header.Get("Content-Encoding") == "gzip" {
@@ -144,7 +173,9 @@ func TestClients(t *testing.T) {
 			r.TransferEncoding = nil
 		}
 		backend.ServeHTTP(w, r)
-	}), provisionGitHub)
+	}), func(t *testing.T, c *config.GitHub) tls.Certificate {
+		return provisionGitHub(t, c, mode, dir, readOnly)
+	})
 	client := filepath.Join(filepath.Dir(f.cfg.Cert), "..", "client")
 	run := clients(t, f.proxy.Listener.Addr().String(), client+"/github.pem", client+"/github.password")
 	t.Log(run(true, "git --version; gh --version"))
@@ -167,10 +198,23 @@ func TestClients(t *testing.T) {
 	if f.calls.Load() != before {
 		t.Fatal("local operation contacted gateway")
 	}
+	if readOnly {
+		run(false, "cd project; ap git push -qu origin HEAD")
+		run(false, "ap gh api repos/demo/project/pulls -f head=topic -f base=main -f title=Example")
+		if f.calls.Load() != before {
+			t.Fatal("read-only push discovery or REST creation forwarded")
+		}
+		run(false, "ap gh pr create -R demo/project --head topic --base main --title Example --body test")
+		if created.Load() || bare("branch", "--list", "topic") != "" {
+			t.Fatal("read-only write")
+		}
+		return
+	}
 	local("ap git push -qu origin HEAD")
 	if bare("rev-parse", "topic") != sha {
 		t.Fatal("first push")
 	}
+	rotate("fixture-token-2")
 	f.offset.Store(int64(56 * time.Minute))
 	sha = local("ap git commit -q --allow-empty -m second; ap git push -q; ap git rev-parse HEAD")
 	if bare("rev-parse", "topic") != sha || f.mints.Load() != 2 {
@@ -214,11 +258,11 @@ func TestClients(t *testing.T) {
 	}
 }
 
-func fakeAPI(t *testing.T, w http.ResponseWriter, r *http.Request, created *atomic.Bool) {
+func fakeAPI(t *testing.T, w http.ResponseWriter, r *http.Request, created *atomic.Bool, mode string) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/repos/demo/project":
-		io.WriteString(w, `{"description":"fixture"}`)
+		io.WriteString(w, `{"id":7,"node_id":"R_1","full_name":"demo/project","description":"fixture"}`)
 	case "/repos/demo/project/issues/2":
 		w.WriteHeader(403)
 	case "/repos/demo/project/issues":
@@ -259,12 +303,16 @@ func fakeAPI(t *testing.T, w http.ResponseWriter, r *http.Request, created *atom
 			io.WriteString(w, `{"data":{"createPullRequest":{"pullRequest":{"id":"PR_1","url":"https://github.com/demo/project/pull/1"}}}}`)
 			return
 		default:
+			pullQuery := "pull"
+			if mode != "app" {
+				pullQuery = "personal-pull"
+			}
 			switch strings.Join(strings.Fields(doc.Query), " ") {
 			case expectedQuery(t, "repository"):
 				fields = `"id":"R_1","name":"project","owner":{"login":"demo"},"hasIssuesEnabled":true,"defaultBranchRef":{"name":"main"}`
 			case expectedQuery(t, "issue"):
 				fields = `"hasIssuesEnabled":true,"issue":{"__typename":"Issue",` + strings.TrimPrefix(issues, "{")
-			case expectedQuery(t, "pull"):
+			case expectedQuery(t, pullQuery):
 				fields = `"pullRequest":` + pull
 			default:
 				t.Error("unrecognized GraphQL selection")
@@ -290,18 +338,35 @@ func expectedQuery(t *testing.T, operation string) string {
 }
 
 // Use the real managed leaf and local credential with the synthetic grant.
-func provisionGitHub(t *testing.T, c *config.GitHub) tls.Certificate {
+func provisionGitHub(t *testing.T, c *config.GitHub, mode, dir string, readOnly bool) tls.Certificate {
 	t.Helper()
 	d := t.TempDir()
 	path := d + "/policy"
-	if err := os.WriteFile(path, []byte(`version: 3
-github:
-  app_id: 12
+	auth := `  app_id: 12
   installation_id: 34
-  private_key: {env: UNUSED}
+  private_key: {env: UNUSED}`
+	switch mode {
+	case "gh":
+		auth = "  auth: gh\n  expected_account: fixture"
+	case "token":
+		auth = "  auth: {token: {file: " + dir + "/token}}"
+	}
+	policy := `version: 3
+github:
+` + auth + `
   repositories: [demo/project]
-  permissions: {contents: read}
-`), 0600); err != nil {
+`
+	if !readOnly {
+		policy += "  permissions: {contents: write, issues: read, pull_requests: write}\n"
+	}
+	parsed, err := config.Read(strings.NewReader(policy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode != "app" {
+		*c = *parsed.GitHub
+	}
+	if err := os.WriteFile(path, []byte(policy), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), "../../bin/ap", "init", "-config", path)
