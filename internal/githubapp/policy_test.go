@@ -144,7 +144,7 @@ func TestPersonalPolicy(t *testing.T) {
 	check("/repos/demo/private/pulls", pr, false)
 	check("/graphql", graph(documents["create"], strings.Replace(create, "R_1", "R_2", 1)), false)
 	for _, name := range []string{"topic", "main"} {
-		for _, bad := range []string{"fork:branch", "refs/heads/other", "a/../b", ""} {
+		for _, bad := range []string{"HEAD", "fork:branch", "refs/heads/other", "a/../b", ""} {
 			check(pulls, strings.Replace(pr, name, bad, 1), false)
 			check("/graphql", graph(documents["create"], strings.Replace(create, name, bad, 1)), false)
 		}

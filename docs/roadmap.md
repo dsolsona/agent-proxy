@@ -53,6 +53,7 @@ example and limitations are documented. Keep changes local.
 6. **GitHub (experimental).** The loopback gateway verifies an App grant
    or a v3 host gh login or personal token before startup and on refresh.
    Personal identities and repositories stay pinned for the process lifetime.
+   Recheck the selected repository on each authorized personal operation.
    Isolated Git and gh checks cover read-only denials, pushes across renewal
    and same-repository PR creation. See [setup and limits](github.md).
    Additional gh versions need document review. Live GitHub and provider

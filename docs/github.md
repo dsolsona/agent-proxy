@@ -4,8 +4,8 @@ A trusted host authenticates a local client and mediates Git smart HTTPS and
 a small set of GitHub API requests. Choose a stored host gh login, a personal
 access token or a GitHub App. Only the trusted daemon needs access to
 upstream credentials. Keep its home directory and session separate from
-the client. All three modes use the same local CONNECT password and TLS
-setup.
+the client. All three modes use local CONNECT authentication and TLS. Generate
+a separate local password for each trust boundary.
 
 In [version 2](README.md#resolve-host-secrets), move `listen` and `peer` under
 `github` and convert `key` and `client_token` to secret mappings. Keep
@@ -18,15 +18,17 @@ Run `make test-github` on a Linux development worker with Go, Docker, OpenSSL,
 tar, ldd, socat, Git and gh installed. The harness packages the installed
 Ubuntu binaries and shared libraries locally. It expects /usr/bin/gh,
 /usr/bin/git and /usr/lib/git-core. Run as a non-root Docker user.
-The test uses a disposable CA, a temporary bare repository, git http-backend
-and synthetic installation, REST and GraphQL services. The client's only
-network interface is loopback. Its only host mount contains ap, the public
-CA, a local password and a Unix socket. The test removes the container and
-its scratch image on exit.
+The fixture uses a disposable self-signed server certificate from ap init,
+a temporary bare repository, git http-backend and synthetic installation,
+REST and GraphQL services. The client's only network interface is loopback.
+Its only host mount contains ap, the public certificate, the local endpoint
+and password, and a Unix socket. The test removes the container and its
+scratch image on exit.
 
 The matrix passed with Git 2.43.0 and gh 2.45.0 for an App, a synthetic
 login in a temporary gh configuration and a token file. Both personal modes
-also exercise default read-only denials. The write tests cover a clone with
+also exercise default read-only denials, refusal of an account change and
+recovery after restoring the pinned account. The write tests cover a clone with
 60 additional branch tips, a large push, renewal, numeric pagination links
 and operation-specific GraphQL responses. No live GitHub credentials were tested.
 Other CLI versions, flags and GitHub schema changes may produce different
@@ -55,6 +57,10 @@ session bus settings. It ignores proxy variables, GH_HOST, GH_TOKEN and
 GITHUB_TOKEN. There is no fallback. Switch accounts on the host before
 startup. Optional `expected_account` checks the login case-insensitively
 for either personal method. It does not change the active login.
+Keep the same operator home, XDG and gh settings at init and startup.
+The checker treats the selected gh `hosts.yml` as a host secret. Init also
+checks existing file aliases. Separate copies of a secret and changes to
+paths or environment after initialization cannot be detected.
 
 Alternatively use a fine-grained PAT limited to the required repositories
 and operations. Replace just the auth line with the following mapping.
@@ -78,8 +84,9 @@ push but disables issue and PR routes.
 
 GitHub REST issue lists and details can include PRs. Personal policies
 therefore need both issues and pull_requests access for these routes.
-With issues alone, `ap gh issue list` and `ap gh issue view` still work
-through GraphQL. The gateway narrows the detail query to issues only.
+With issues alone, the gateway allows the reviewed GraphQL issue list
+and narrows the detail query to issues only. The stock client fixture
+uses both permissions.
 Personal PR detail queries omit status checks, workflow data and the
 head repository object. Responses can still mention forks, users and
 other resources linked from the selected repository. Review the
@@ -101,9 +108,11 @@ when using generated material.
 At startup and on the first authorized request after five minutes, the
 daemon reads the selected source, verifies GET /user and checks GET
 /repos/OWNER/REPO for every name. The numeric account ID and repository
-numeric and node IDs must remain stable until restart. A failed check blocks
+numeric and node IDs must remain stable until restart. The gateway
+accepts printable, non-space ASCII node IDs up to 1,024 bytes. A failed check blocks
 access without reusing the old token. The shared refresh has 30 seconds
-for all calls, so keep lists small and budget for API rate limits. A 401
+for one user lookup and a sequential request per repository. Large lists
+can exceed this deadline or the upstream rate limit. Keep lists small. A 401
 invalidates the cached token without replaying the request. Retry delays
 are five seconds after rejection and 30 seconds after failed verification.
 Replace file or provider secrets atomically. Restart for environment changes
@@ -114,7 +123,12 @@ metadata may be visible to a token without private access. A personal
 login may have much broader privileges and writes act as that user.
 GitHub can still deny locally allowed operations. Review repository
 ownership before restart and stop the gateway during transfers or renames.
-Name-based requests between checks can observe upstream changes.
+After local authorization, each personal Git, REST or GraphQL request
+also checks the selected repository against its pins. Metadata reads check
+the response itself. Other requests cost one additional GET with a
+ten-second timeout, including each Git discovery and pack request. A failed
+lookup prevents forwarding that operation. The check and the operation
+are separate upstream requests, so a rename between them is still possible.
 
 ## Prepare a GitHub App on the host
 
@@ -288,7 +302,10 @@ settings to its children. Do not log child environments or enable tracing.
   page and per_page, and same-repository PR creation. Numeric pagination
   links must match the pinned repository ID and the requested collection.
   The gateway rewrites them to the authorized owner/repository path.
-  JSON requests are limited to 1 MiB and API results to 16 MiB.
+  Use branch names for head and base. HEAD, full refs and fork selectors
+  are rejected. API requests use a fixed JSON Accept header. PR patch and
+  diff formats are unsupported. JSON requests are limited to 1 MiB and API
+  results to 16 MiB.
 - GraphQL accepts the exact reviewed gh documents for the commands above,
   including open lists and pagination. The gateway omits retired Projects
   classic cards from detail queries and fork parent data from the repository

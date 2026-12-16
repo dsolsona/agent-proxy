@@ -65,6 +65,14 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 		http.Error(w, "GitHub grant unavailable", status)
 		return
 	}
+	// Metadata responses carry their own IDs. Check other personal
+	// operations against a fresh, daemon-controlled lookup after authorization.
+	personal := g.source.cfg.Auth != nil
+	if personal && op.kind != "metadata" && !g.source.verifyRepo(r.Context(), op.repo, token) {
+		status, reason = 502, "repository"
+		http.Error(w, "GitHub repository unavailable", status)
+		return
+	}
 	u := url.URL{Scheme: "https", Host: host, Path: r.URL.Path, RawQuery: r.URL.RawQuery}
 	out, err := http.NewRequestWithContext(r.Context(), r.Method, u.String(), r.Body)
 	if err != nil {
@@ -82,6 +90,8 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 		out.SetBasicAuth("x-access-token", token)
 		basic = strings.TrimPrefix(out.Header.Get("Authorization"), "Basic ")
 	} else {
+		// The reviewed API contract covers JSON, never a PR diff or patch.
+		out.Header.Set("Accept", "application/vnd.github+json")
 		out.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := g.source.tr.RoundTrip(out)
@@ -122,7 +132,9 @@ func (g *gateway) forward(w http.ResponseWriter, r *http.Request, host string) {
 			Data   jsontext.Value `json:"data"`
 		}
 		badGraph := r.URL.Path == "/graphql" && (json.Unmarshal(b, &envelope) != nil || len(envelope.Errors) != 0 || envelope.Data.Kind() != '{')
-		if err != nil || len(b) > maxResult || bytes.Contains(b, []byte(token)) || badGraph || !jsontext.Value(b).IsValid() {
+		var id identity
+		badRepo := personal && op.kind == "metadata" && (json.Unmarshal(b, &id) != nil || !g.source.matchesRepo(op.repo, id))
+		if err != nil || len(b) > maxResult || badRepo || badGraph || !safeJSON(b, token) {
 			status, reason = 502, "api_response"
 			http.Error(w, "GitHub API response unavailable", status)
 			return
@@ -174,5 +186,27 @@ func copyGit(w io.Writer, r io.Reader, token, basic string) error {
 			return err
 		}
 		pending = copy(buf, data[send:])
+	}
+}
+
+// Scan decoded strings (including member names) so JSON escapes cannot
+// conceal a reflected credential. Require exactly one complete JSON value.
+func safeJSON(b []byte, token string) bool {
+	if bytes.Contains(b, []byte(token)) {
+		return false
+	}
+	if !bytes.ContainsRune(b, '\\') {
+		return jsontext.Value(b).IsValid()
+	}
+	d := jsontext.NewDecoder(bytes.NewBuffer(b))
+	for {
+		v, err := d.ReadToken()
+		if err == io.EOF {
+			_, count := d.StackIndex(0)
+			return count == 1 && d.StackDepth() == 0
+		}
+		if err != nil || v.Kind() == '"' && strings.Contains(v.String(), token) {
+			return false
+		}
 	}
 }

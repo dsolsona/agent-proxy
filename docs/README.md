@@ -131,9 +131,9 @@ absolute `refresh` executable as described in the [gcloud guide](gcloud.md).
 
 ## Startup and shutdown
 
-Wait for one JSON `ready` event on stderr. The daemon prepares startup
-credentials, TLS listeners, the Kubernetes CA and GitHub identity or grant verification before
-binding. A failure here or while reserving required ports stops startup.
+Wait for one JSON `ready` event on stderr. Before binding, the daemon prepares
+credentials, TLS listeners and the Kubernetes CA and verifies the GitHub
+identity or installation grant. A failure here or while reserving required ports stops startup.
 Readiness does not check lazy tokens, PostgreSQL upstream passwords or
 database CAs. A later lookup failure rejects the affected request or session.
 A listener failure stops the group with a nonzero exit.
@@ -175,7 +175,8 @@ upstream response. Protect stderr logs, which may contain requested hostnames.
 
 ## Linux Secret Service
 
-Every secret in the table accepts `keyring` in v2 and later. Install
+Secret mappings accept `keyring` in v2 and later. Personal GitHub
+authentication requires v3. The `gh` option uses the CLI’s own storage. Install
 libsecret-tools and run the operator and daemon in the same dedicated
 D-Bus session with an unlocked Secret Service collection. Export that
 session's DBUS_SESSION_BUS_ADDRESS explicitly. Keyring helpers fail closed

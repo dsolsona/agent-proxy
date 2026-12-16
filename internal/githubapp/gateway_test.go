@@ -60,6 +60,7 @@ type rig struct {
 	roots        *x509.CertPool
 	mints, calls atomic.Int32
 	offset       atomic.Int64
+	account      atomic.Int64
 }
 
 func setup(t *testing.T, h http.Handler) *rig {
@@ -72,6 +73,7 @@ func setupWith(t *testing.T, h http.Handler, issue func(*testing.T, *config.GitH
 	cfg, _ := fixture(t)
 	cert := issue(t, &cfg)
 	f := &rig{cfg: cfg, roots: x509.NewCertPool()}
+	f.account.Store(123)
 	ca, err := os.ReadFile(filepath.Join(filepath.Dir(cfg.Cert), "ca"))
 	if err != nil || !f.roots.AppendCertsFromPEM(ca) {
 		t.Fatal("test CA")
@@ -95,7 +97,7 @@ func setupWith(t *testing.T, h http.Handler, issue func(*testing.T, *config.GitH
 			if r.Method != "GET" || r.Header.Get("Authorization") != fmt.Sprintf("Bearer fixture-token-%d", n) {
 				t.Error("personal credential")
 			}
-			io.WriteString(w, `{"id":123,"login":"fixture"}`)
+			fmt.Fprintf(w, `{"id":%d,"login":"fixture"}`, f.account.Load())
 			return
 		}
 		token := fmt.Sprintf("fixture-token-%d", f.mints.Load())

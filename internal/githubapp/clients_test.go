@@ -256,6 +256,23 @@ func testClients(t *testing.T, mode string, readOnly bool) {
 	if f.calls.Load() != n {
 		t.Error("denied operation reached server")
 	}
+	if mode != "app" {
+		// Same login, different numeric identity. Reject before any repo
+		// lookup, then accept a new credential for the original account.
+		rotate("fixture-token-3")
+		f.account.Store(456)
+		f.offset.Add(int64(6 * time.Minute))
+		run(false, "ap gh api repos/demo/project")
+		if f.mints.Load() != 3 || f.calls.Load() != n {
+			t.Fatal("account switch reached repository")
+		}
+		rotate("fixture-token-4")
+		f.account.Store(123)
+		f.offset.Add(int64(time.Minute))
+		if !strings.Contains(run(true, "ap gh api repos/demo/project"), "fixture") || f.mints.Load() != 4 {
+			t.Fatal("account recovery")
+		}
+	}
 }
 
 func fakeAPI(t *testing.T, w http.ResponseWriter, r *http.Request, created *atomic.Bool, mode string) {

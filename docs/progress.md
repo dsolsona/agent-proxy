@@ -781,3 +781,59 @@ live daemon login, external provider, personal keyring or public smoke test.
 The worker login is reserved for authorized publication. The baseline
 umask 0002 issue remains separate. No local blockers. Next run
 `make test-github` when changing gh or its reviewed operations.
+
+## PR 5 independent self-review from 90b815e
+
+Reviewed 13b8a23 and 6086b55, including v1/v2 App compatibility, strict
+v3 selection, credential resolution, identity pinning, refresh lifetime,
+managed provisioning and all Git, REST and reviewed GraphQL routes.
+Baseline make check passed with cached tests. Ran the pinned Go guidelines
+CLI before edits. Reproduced these failures with synthetic data.
+
+- Reassigning a cached repository name exposed replacement metadata and
+  forwarded six operations. Personal metadata responses now have to match
+  the pins. Other authorized personal requests check the selected repository
+  immediately before dispatch. A canceled lookup, redirect, 404 or 401
+  prevents a write. A 401 also invalidates that credential. Tested cooldown
+  and recovery without replay.
+- An escaped JSON echo reached the client and a PR diff Accept header
+  reached the API. Check decoded strings and fix the API representation
+  to JSON. Stock Git rejected HEAD as a branch, while both PR mutations
+  accepted it as either ref. They now reject it before forwarding.
+- A single-line synthetic hosts.yml recognized by the real gh CLI was
+  copied through a hard link as an MCP client token. Protect the selected
+  login path like an explicit token at validation and provisioning.
+  Regression tests cover HOME, XDG_CONFIG_HOME and GH_CONFIG_DIR.
+- Personal verification accepted whitespace identifiers, Unicode case
+  lookalikes and a 1 MiB opaque node ID. Require printable non-space ASCII
+  and bound retained personal node IDs to 1,024 bytes.
+
+Under umask 022 the focused GitHub regression selection passed three race
+runs. The following final sequence passed with exit zero.
+
+1. `make check` built both commands and passed formatting, race tests, vet
+   and all ten example checks.
+2. `go test -race -count=1 -timeout 45s ./...` passed uncached.
+3. `make test-keyring` passed managed setup and all four tagged packages
+   on a disposable bus with GNOME Keyring.
+4. `make test-github` passed all five Docker cases with Git 2.43.0 and
+   gh 2.45.0. Both personal write cases rejected a different numeric
+   account under the same login and recovered after the original account
+   returned. App renewal and personal read-only denials passed.
+5. `git diff --check`, `git diff 90b815e --check` and
+   `git diff --exit-code 90b815e -- .microvm.d` passed. Docker listed no
+   remaining containers.
+
+In isolated homes both new examples passed offline check, redacted display
+and repeat init. Managed start, status and foreground serve failed as
+expected without a stored login or available keyring. No control socket
+remained. Successful GitHub requests used the in-process gateway with
+managed client material and local fixture transport. No live GitHub,
+external provider, worker identity in tests or personal keyring. The
+reported baseline umask 0002 issue remains separate.
+
+The extra per-operation lookup costs API quota and has a ten-second bound.
+It cannot make name resolution atomic with the following upstream request.
+Large allowlists may exceed the shared 30-second refresh deadline.
+No local blockers. Next repeat `make test-github` after any gh document
+or credential change. Publication is limited to the existing PR 5 branch.

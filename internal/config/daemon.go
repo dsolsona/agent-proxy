@@ -201,10 +201,7 @@ func conflicts(modes []Config, clientKey string, same func(SecretSource, SecretS
 		if g := c.GitHub; g != nil {
 			certificates = append(certificates, g.Cert)
 			clients = append(clients, g.ClientToken)
-			host = append(host, g.Key, g.PrivateKey)
-			if g.Auth != nil && !g.Auth.GH {
-				host = append(host, g.Auth.Token)
-			}
+			host = append(host, g.Key, g.upstreamSource())
 		}
 		if k := c.Kube; k != nil {
 			certificates = append(certificates, k.Cert, k.Client)

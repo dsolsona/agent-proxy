@@ -148,6 +148,9 @@ func (s *tokens) request(ctx context.Context, path, auth string, body []byte, re
 		return fmt.Errorf("github %s verification unavailable", field)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized && s.cfg.Auth != nil {
+		s.invalidate(auth)
+	}
 	if resp.StatusCode != status {
 		return fmt.Errorf("github %s verification failed (HTTP %d)", field, resp.StatusCode)
 	}

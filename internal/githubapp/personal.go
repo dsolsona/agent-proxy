@@ -37,7 +37,7 @@ func (s *tokens) personal(ctx context.Context) error {
 		return err
 	}
 	expected := s.cfg.ExpectedAccount
-	if user.ID <= 0 || user.Login == "" || expected != nil && !strings.EqualFold(user.Login, *expected) || s.account != 0 && user.ID != s.account {
+	if user.ID <= 0 || !secrets.ValidBearer(user.Login) || expected != nil && !strings.EqualFold(user.Login, *expected) || s.account != 0 && user.ID != s.account {
 		return errors.New("github account identity mismatch")
 	}
 	ids := map[string]identity{}
@@ -47,12 +47,40 @@ func (s *tokens) personal(ctx context.Context) error {
 		if err := s.request(ctx, "/repos/"+repo, token, nil, &id); err != nil {
 			return err
 		}
-		id.Name = strings.ToLower(id.Name)
-		if id.Name != repo || id.ID <= 0 || numbers[id.ID] || id.Node == "" || ids[id.Node].ID != 0 {
+		if !s.matchesRepo(repo, id) || numbers[id.ID] || ids[id.Node].ID != 0 {
 			return errors.New("github repository identity mismatch")
 		}
+		id.Name = repo
 		numbers[id.ID] = true
 		ids[id.Node] = id
 	}
 	return s.adopt(ctx, token, s.now().Add(5*time.Minute), user.ID, ids)
+}
+
+// The initial grant fixes both IDs. A name can be reassigned while a
+// personal token remains valid, including between discovery and a push.
+func (s *tokens) matchesRepo(repo string, id identity) bool {
+	// Reject non-ASCII case folds and bound the opaque node IDs retained
+	// for the lifetime of the daemon, independently of the response limit.
+	if id.ID <= 0 || len(id.Node) > 1024 || !secrets.ValidBearer(id.Node) || !secrets.ValidBearer(id.Name) || !strings.EqualFold(id.Name, repo) {
+		return false
+	}
+	id.Name = repo
+	return s.pinned == nil || s.pinned[id.Node] == id
+}
+
+func (s *tokens) verifyRepo(ctx context.Context, repo, token string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var id identity
+	if err := s.request(ctx, "/repos/"+repo, token, nil, &id); err != nil {
+		return false
+	}
+	if !s.matchesRepo(repo, id) {
+		return false
+	}
+	// Another operation may have invalidated the token during this lookup.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return ctx.Err() == nil && s.value == token
 }

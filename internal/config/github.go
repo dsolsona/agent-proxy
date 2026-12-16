@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -121,4 +122,25 @@ func (g *GitHub) validate() error {
 		g.Repositories[i] = s
 	}
 	return nil
+}
+
+// Include gh's potential plaintext login in the same reference and
+// provisioning checks as explicitly configured host credentials.
+func (g *GitHub) upstreamSource() SecretSource {
+	if g.Auth == nil {
+		return g.PrivateKey
+	}
+	if !g.Auth.GH {
+		return g.Auth.Token
+	}
+	dir := os.Getenv("GH_CONFIG_DIR")
+	if dir == "" {
+		base, err := os.UserConfigDir()
+		if err != nil {
+			return SecretSource{}
+		}
+		dir = filepath.Join(base, "gh")
+	}
+	// The gh helper runs with its working directory set to /.
+	return SecretSource{File: filepath.Join("/", dir, "hosts.yml")}
 }
